@@ -1,0 +1,64 @@
+# Driver Toolkit image for RHCOS 10.2.20260922-0 (el10nv, aarch64+64k)
+# Provides kernel-64k-devel headers and build tools so the NVIDIA GPU
+# operator can compile kernel modules for 6.12.0-265.31.el10nv.aarch64+64k.
+#
+# Build on an x86_64 host with qemu-user-static and VPN access to
+# packages.redhat.com / cdn.redhat.com:
+#
+#   podman build --platform linux/arm64 \
+#     --build-arg RH_ORG_ID=11009103 \
+#     --build-arg RH_ACTIVATION_KEY=sdambo \
+#     -t quay.io/sdambo/driver-toolkit-gb300:10.2.20260922-0 \
+#     -f Containerfile.dtk .
+
+FROM registry.access.redhat.com/ubi10/ubi:10.2
+
+ARG KERNEL_VERSION=6.12.0-265.31.el10nv
+ARG RH_ORG_ID
+ARG RH_ACTIVATION_KEY
+
+# Fail fast if args are missing
+RUN test -n "${RH_ORG_ID}" && test -n "${RH_ACTIVATION_KEY}" && test -n "${KERNEL_VERSION}"
+
+# kernel-64k-modules/-extra: dtk-build-driver resolves module deps (video.ko
+# for nvidia-modeset, drm helpers) from the DTK's own /lib/modules and copies
+# them into the driver pod's shared dir.
+RUN subscription-manager register \
+      --org "${RH_ORG_ID}" \
+      --activationkey "${RH_ACTIVATION_KEY}" \
+ && subscription-manager repos \
+      --enable rhel-10-for-aarch64-baseos-rpms \
+      --enable rhel-10-for-aarch64-appstream-rpms \
+      --enable rhel-10-for-aarch64-nvidia-rpms \
+ && dnf install -y \
+      gcc \
+      gcc-c++ \
+      make \
+      binutils \
+      bison \
+      flex \
+      elfutils-libelf-devel \
+      openssl-devel \
+      "kernel-64k-core-${KERNEL_VERSION}" \
+      "kernel-64k-modules-${KERNEL_VERSION}" \
+      "kernel-64k-modules-extra-${KERNEL_VERSION}" \
+      "kernel-64k-devel-${KERNEL_VERSION}" \
+ && subscription-manager unregister \
+ && dnf clean all \
+ && rm -f /etc/yum.repos.d/redhat.repo /etc/pki/entitlement/*.pem /etc/rhsm/ca/*.pem
+
+# kernel-64k-core ships /lib/modules/<kver>/build as a symlink, and the
+# kernel RPM scriptlet follows it during the dnf install, planting a
+# nested self-link (<kver> -> /usr/src/kernels/<kver>) inside the devel
+# tree. dtk-build-driver's own `ln -s` then dies with "File exists".
+# Remove the planted link and re-create the build link WITHOUT following
+# the existing one (-n).
+RUN rm -f "/usr/src/kernels/${KERNEL_VERSION}.aarch64+64k/${KERNEL_VERSION}.aarch64+64k" \
+ && mkdir -p /usr/lib/modules/${KERNEL_VERSION}.aarch64+64k \
+ && ln -sfn /usr/src/kernels/${KERNEL_VERSION}.aarch64+64k \
+           /usr/lib/modules/${KERNEL_VERSION}.aarch64+64k/build \
+ && test -f /usr/lib/modules/${KERNEL_VERSION}.aarch64+64k/build/Makefile
+
+# Verify both the vmlinuz (checked by dtk-build-driver) and the devel tree are present
+RUN test -f /lib/modules/${KERNEL_VERSION}.aarch64+64k/vmlinuz \
+ && test -f /usr/src/kernels/${KERNEL_VERSION}.aarch64+64k/Makefile

@@ -1,0 +1,27 @@
+# NVIDIA DOCA and MOFED from the public Red Hat partner repository.
+# Every stanza is disabled: the Containerfile names exactly the repositories
+# each dnf transaction needs, so nothing here leaks into another build.
+# RPMs are double-signed (RSA + post-quantum); RHEL 10 verifies both keys.
+[doca-x86_64]
+name=DOCA Online Repo x86_64
+baseurl=https://packages.redhat.com/api/pulp-content/partner-repositories/@partner-repos-nvidia-doca/ovs-doca-$doca_stream/custom-1-$basearch/
+enabled=0
+gpgcheck=1
+gpgkey=https://partner-repositories.redhat.com/keys/RPM-GPG-KEY-redhat-partner-nvidia-doca-2 https://partner-repositories.redhat.com/keys/RPM-GPG-KEY-redhat-partner-nvidia-doca-3pq
+
+[doca-aarch64]
+name=DOCA Online Repo 64k
+baseurl=https://packages.redhat.com/api/pulp-content/partner-repositories/@partner-repos-nvidia-doca/ovs-doca-$doca_stream/custom-1-$basearch/
+enabled=0
+gpgcheck=1
+gpgkey=https://partner-repositories.redhat.com/keys/RPM-GPG-KEY-redhat-partner-nvidia-doca-2 https://partner-repositories.redhat.com/keys/RPM-GPG-KEY-redhat-partner-nvidia-doca-3pq
+
+# Kernel-adjacent MOFED. The candidate repository also carries other NVIDIA
+# content, so only the CONFIG_KVER modules and their tools are included.
+[doca-mofed]
+name=MOFED kernel modules
+baseurl=https://packages.redhat.com/api/pulp-content/partner-repositories/@partner-repos-nvidia-doca/doca-rhel-10-candidate/rhel-10-$basearch/
+enabled=0
+gpgcheck=1
+gpgkey=https://partner-repositories.redhat.com/keys/RPM-GPG-KEY-redhat-partner-nvidia-doca-2 https://partner-repositories.redhat.com/keys/RPM-GPG-KEY-redhat-partner-nvidia-doca-3pq
+includepkgs=mlnx-ofa_kernel*,mlnx-tools,ofed-scripts*

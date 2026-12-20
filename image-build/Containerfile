@@ -1,0 +1,137 @@
+# Build an ARM64 RHCOS 10.2 image layered with the Red Hat for NVIDIA kernel
+# and the OVS-DOCA stack from NVIDIA's public partner repository.
+# Resolve RHCOS_BASE_IMAGE from CP1's exact release image; see README.md.
+ARG RHCOS_BASE_IMAGE
+FROM ${RHCOS_BASE_IMAGE}
+
+# Fail closed if the build is not executing as an ARM64 image.
+RUN test "$(uname -m)" = "aarch64"
+
+# RHEL for NVIDIA kernel. The MOFED kver is derived from this value, so a
+# kernel that MOFED was not built for fails here rather than at boot.
+ARG KERNEL_VERSION='6.12.0-265.31.el10nv'
+
+# DOCA stream in the partner repository, plus the OFED (MOFED) build to install
+# and its distro build counter (the trailing 2 in ...el10nv.2).
+ARG DOCA_STREAM=3.5
+ARG OFED_BUILD='26.07-OFED.26.07.0.7.7.0'
+ARG OFED_BUILD_REV='2'
+
+# Red Hat entitlements: the RHEL for NVIDIA kernel repositories
+# (rhel-10-for-aarch64-*) are subscription-manager repos. Registered for
+# the duration of the build; unregistered and scrubbed before commit.
+ARG RH_ORG_ID
+ARG RH_ACTIVATION_KEY
+
+# Partner repository definitions, GPG keys included. Every stanza is
+# enabled=0, so each dnf call below has to opt in explicitly.
+COPY doca.repo /etc/yum.repos.d/
+
+# Register so the rhel-10-for-aarch64-* / codeready-builder stanzas exist
+# in /etc/yum.repos.d/redhat.repo for the dnf transactions below.
+RUN subscription-manager register --org="${RH_ORG_ID}" --activationkey="${RH_ACTIVATION_KEY}"
+
+# Fail closed before any dnf call: an empty stream builds an unusable repo URL,
+# and an empty kernel or OFED build produces a nonsensical package name.
+RUN <<'EOF'
+set -euxo pipefail
+
+test -n "${KERNEL_VERSION}"
+test -n "${DOCA_STREAM}"
+test -n "${OFED_BUILD}"
+test -n "${OFED_BUILD_REV}"
+EOF
+
+# Keep kernel removal and installation separate from the later DOCA layer so
+# changes to the runtime package set do not invalidate the kernel install.
+RUN dnf remove --assumeyes kernel-core \
+ && dnf install --assumeyes \
+      --releasever=10.2 \
+      --disablerepo='*' \
+      --enablerepo=rhel-10-for-aarch64-baseos-rpms \
+      --enablerepo=rhel-10-for-aarch64-appstream-rpms \
+      --enablerepo=rhel-10-for-aarch64-nvidia-rpms \
+      "kernel-64k-core-${KERNEL_VERSION}" \
+      "kernel-64k-modules-extra-${KERNEL_VERSION}"
+
+# DOCA userspace, OVS-DOCA and kernel-adjacent MOFED come from the public
+# partner repository, verified with its GPG keys. Nothing here needs Brew
+# imports or the entitled supplementary content sets.
+RUN <<'EOF'
+set -euxo pipefail
+
+mofed_kver="${KERNEL_VERSION//-/_}"
+ofed_release="${OFED_BUILD}.kver.${mofed_kver}.${OFED_BUILD_REV}"
+
+# The DOCA stream is a dnf variable so that overrides land in one place: the
+# repository URL resolves ovs-doca-<stream> without rewriting doca.repo.
+mkdir -p /etc/dnf/vars
+printf '%s\n' "${DOCA_STREAM}" > /etc/dnf/vars/doca_stream
+
+# The RHCOS base includes the generic OVS build. Remove it before installing
+# the DOCA build, which provides conflicting Open vSwitch files.
+dnf remove --assumeyes openvswitch3.5
+
+# Mellanox packages install under /opt, which RHCOS makes a symlink to the
+# persistent /var/opt. Create the image-managed directories the relocation
+# below needs, so the link is never replaced by a plain directory.
+# See https://developers.redhat.com/articles/2025/09/23/customize-rhel-coreos-on-cluster-image-mode
+mkdir -p /usr/lib/opt/mellanox /var/opt /var/usrlocal
+
+# One transaction, every repository named. baseos and appstream supply the
+# build dependencies; codeready-builder supplies the libraries DOCA links to.
+dnf install --assumeyes \
+  --releasever=10.2 \
+  --enablerepo=rhel-10-for-aarch64-baseos-rpms \
+  --enablerepo=rhel-10-for-aarch64-appstream-rpms \
+  --enablerepo=codeready-builder-for-rhel-10-aarch64-rpms \
+  --enablerepo=doca-aarch64 \
+  --enablerepo=doca-mofed \
+  doca-networking-runtime \
+  openvswitch-selinux-extra-policy \
+  mft \
+  libunwind \
+  "mlnx-ofa_kernel-64k-${ofed_release}.aarch64" \
+  mlnx-ofa_kernel-modules-64k
+
+# RHCOS does not preserve /var across boots, so the RPM-owned libraries have to
+# live in the image and be re-exposed at /opt by tmpfiles on every boot.
+mv /var/opt/mellanox /usr/lib/opt
+printf '%s\n' 'L+ /opt/mellanox - - - - /usr/lib/opt/mellanox' \
+  > /usr/lib/tmpfiles.d/nvidia-doca.conf
+
+# Must sort before openshift.conf: tmpfiles applies the first rule for a path.
+printf '%s\n' \
+  'd /var/lib/openvswitch 0750 openvswitch hugetlbfs - -' \
+  'd /var/lib/openvswitch/pki 0750 openvswitch hugetlbfs - -' \
+  'd /run/openvswitch 0755 root root - -' \
+  > /usr/lib/tmpfiles.d/00-nvidia-ovs.conf
+
+# Fail closed on a package set that would produce a node without a DOCA datapath.
+rpm -q doca-openvswitch
+test -x /usr/sbin/ovs-vswitchd
+
+if rpm -q 'openvswitch[0-9]*' >/dev/null 2>&1; then
+  echo "a generic openvswitch package is still installed" >&2
+  exit 1
+fi
+
+# The DOCA userspace requires the provider symbols from both OFED generations.
+rpm -q --provides libibverbs | grep -q 'MLX5_1.25.1'
+rpm -q --provides libibverbs | grep -q 'MLX5_1.27'
+
+rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}\n' mlnx-ofa_kernel-64k \
+  | grep -q "kver.${mofed_kver}"
+test -d /usr/lib/opt/mellanox/collectx
+
+kver=$(ls /usr/lib/modules)
+DRACUT_NO_XATTR=1 dracut -vf "/usr/lib/modules/${kver}/initramfs.img" "${kver}"
+dnf clean all
+rm -f /etc/yum.repos.d/redhat.repo
+EOF
+
+RUN subscription-manager unregister; \
+    subscription-manager clean; \
+    rm -rf /etc/pki/entitlement/* /etc/pki/consumer/*
+
+RUN bootc container lint
