@@ -14,6 +14,14 @@ spec:
       kubernetes.io/arch: arm64
   prunerOnDelete: false
   topologyUpdater: false
+  # configData is passed verbatim to the NFD worker's config. The
+  # deviceClassWhitelist entries are class prefixes:
+  #   "02" = network controllers (covers 0200/0207 - BlueField DPUs)
+  #   "03" = display controllers (GPUs)
+  #   "12" = processing accelerators (NVIDIA devices)
+  # deviceLabelFields MUST be [vendor] - with the default [vendor, device]
+  # the vendor-only pci-10de.present / pci-15b3.present labels are not
+  # produced and nothing downstream schedules.
   workerConfig:
     configData: |
       core:
@@ -21,8 +29,8 @@ spec:
       sources:
         pci:
           deviceClassWhitelist:
-            - "02"       # network controllers (covers 0200/0207 - BlueField DPUs)
-            - "03"       # display controllers (GPUs)
-            - "12"       # processing accelerators (NVIDIA devices)
+            - "02"
+            - "03"
+            - "12"
           deviceLabelFields:
-            - "vendor"
+            - vendor
