@@ -7,6 +7,7 @@
 - [Spectrum-X Host Configuration on OpenShift](#spectrum-x-host-configuration-on-openshift)
   - [Workflow Sections](#workflow-sections)
   - [Environment](#environment)
+  - [Build the custom node image and Driver Toolkit (Phase 0)](#build-the-custom-node-image-and-driver-toolkit-phase-0)
   - [Pull secrets (quay.io, global cluster, NGC staging)](#pull-secrets-quayio-global-cluster-ngc-staging)
   - [Reference the secret in `ncp-spectrumx.yaml`](#reference-the-secret-in-ncp-spectrumxyaml)
   - [Set Core User Password for Troubleshooting](#set-core-user-password-for-troubleshooting)
@@ -36,6 +37,118 @@
 The host environment for this document was a 3 node cluster where the control plane was SNO and the two worker nodes were GB300 running OpenShift 4.22 .The NFD, SR-IOV, NVIDIA Network operator (The SRIOV and NVIDIA network operator installed are NVIDIA's ones because sriov searches the nvida NNO), NVIDIA Maintenance and NVIDIA GPU operators were all installed but need to be configured.
 
 <img src="spx_multi.png" style="width: 1000px;" border=0/>
+
+## Build the custom node image and Driver Toolkit (Phase 0)
+
+Everything in this runbook depends on two custom images — no official
+equivalents exist for the Red Hat for NVIDIA (el10nv) 64K kernel on GB300
+(aarch64). **This is the first step after the cluster is installed**, before
+any operator is configured:
+
+| Image | Purpose |
+|---|---|
+| **`quay.io/sdambo/rhcos-gb300-el10nv`** | RHCOS 10.2 node image with the el10nv 64K kernel (`6.12.0-265.31.el10nv.aarch64+64k`) + MOFED + OVS-DOCA userspace. The worker pool pivots onto it via a MachineConfig `osImageURL`. The GPU driver is NOT in this image. |
+| **`quay.io/sdambo/driver-toolkit-gb300`** | Custom Driver Toolkit with the el10nv `kernel-64k-devel` headers + build tools. The GPU operator compiles the NVIDIA driver (620.70.10) on each tray inside it. |
+
+> The kernel must match **exactly** between the two images. If you change
+> one, change both. Full details, gotchas and a rebuild checklist live in
+> [image-build/README.md](image-build/README.md); the build files are in
+> [image-build/](image-build/) (`Containerfile`, `Containerfile.dtk`,
+> `doca.repo`).
+
+### 0. Prerequisites
+
+- **Build host**: x86_64 workstation with `podman >= 4.9` and
+  `qemu-user-static` (ARM64 emulation), reaching `packages.redhat.com` +
+  `cdn.redhat.com`.
+- **cluster-pull-secret.json** — pull access to `quay.io/openshift-release-dev`.
+- **Red Hat activation key** with the *RHEL for NVIDIA* subscription.
+- **quay.io** account; the repositories `rhcos-gb300-el10nv` and
+  `driver-toolkit-gb300` must be **public**.
+
+### 1. Build the node image (`rhcos-gb300-el10nv`)
+
+Resolve the RHCOS base image from the cluster (bastion):
+
+```bash
+export KUBECONFIG=~/workspaces/spectrumx/kubeconfig-cp-7
+RELEASE_IMAGE="$(oc get clusterversion version -o jsonpath='{.status.desired.image}')"
+RHCOS_NODE_IMAGE="$(oc adm release info "${RELEASE_IMAGE}" --image-for=rhel-coreos-10)"
+```
+
+Build (workstation, ~45-60 min under qemu):
+
+```bash
+cd image-build
+IMAGE_TAG="quay.io/sdambo/rhcos-gb300-el10nv:4.22.16-rhcos10.2-el10nv-doca-arm64"
+
+podman build --platform linux/arm64 \
+  --authfile cluster-pull-secret.json \
+  --build-arg "RHCOS_BASE_IMAGE=${RHCOS_NODE_IMAGE}" \
+  --build-arg "RH_ORG_ID=<your-org-id>" \
+  --build-arg "RH_ACTIVATION_KEY=<your-key>" \
+  --tag "${IMAGE_TAG}" \
+  --file Containerfile .
+```
+
+Publish and take the digest **from the registry** (never from podman):
+
+```bash
+podman push "${IMAGE_TAG}"
+skopeo inspect "docker://${IMAGE_TAG}" | jq -r '.Digest'
+# -> sha256:d8e1a7cc... (verified on cp-7)
+```
+
+### 2. Pivot the workers onto the image
+
+Pin the digest in the worker MachineConfig (`osImageURL` + kernel args) and
+apply — the MCO reboots the workers one at a time (~30-45 min):
+
+```bash
+oc apply -f <worker-machineconfig with the new osImageURL digest>
+oc get mcp worker          # wait for UPDATED=True
+```
+
+Verify on a node:
+
+```bash
+oc debug node/compute-tray-3 -- chroot /host bash -c 'uname -r; rpm -q doca-openvswitch'
+# 6.12.0-265.31.el10nv.aarch64+64k + doca-openvswitch RPM
+# No nvidia packages: the driver comes from the GPU operator.
+```
+
+### 3. Build the Driver Toolkit (`driver-toolkit-gb300`)
+
+The GPU operator's driver pod compiles the NVIDIA driver on each tray inside
+a Driver Toolkit container. Build the custom one:
+
+```bash
+podman build --platform linux/arm64 \
+  --build-arg RH_ORG_ID=<your-org-id> \
+  --build-arg RH_ACTIVATION_KEY=<your-key> \
+  -t quay.io/sdambo/driver-toolkit-gb300:10.2.20260922-0 \
+  -f Containerfile.dtk .
+```
+
+Push **by image ID** (pushing by tag has shipped stale images):
+
+```bash
+ID=$(podman inspect --format '{{.Id}}' quay.io/sdambo/driver-toolkit-gb300:10.2.20260922-0)
+podman push "$ID" docker://quay.io/sdambo/driver-toolkit-gb300:10.2.20260922-0
+skopeo inspect docker://quay.io/sdambo/driver-toolkit-gb300:10.2.20260922-0 | jq -r .Digest
+# -> sha256:abd897fc... (verified on cp-7)
+```
+
+Wire the digest into the `openshift/driver-toolkit` ImageStream tag (done
+later together with the GPU operator configuration — see that section).
+
+> ⚠️ **DTK gotchas** (all hit on cp-7 — details in image-build/README.md):
+> the kernel-RPM self-link bug (`ln: File exists`), `ln -sfn` vs `ln -sf`,
+> vmlinuz validation by dtk-build-driver, and missing `video.ko` from
+> `kernel-64k-modules` if only devel is installed.
+
+Once both images are built and the workers run the custom kernel, continue
+with the operator configuration below.
 
 ## Pull secrets (quay.io, global cluster, NGC staging)
 
