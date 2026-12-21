@@ -1,0 +1,39 @@
+# HOST LAYER: initialise the OVS-DOCA datapath on every boot.
+#
+# This is not a workaround for any operator. OVS-DOCA is a Host Layer component: the RA treats it as
+# a node prerequisite (Spectrum-X adds the PF uplinks to OVS as type=doca ports, which only NVIDIA's
+# DOCA build of Open vSwitch supports), and the DOCA datapath is only initialised when the OVS
+# instance carries other_config:doca-init=true.
+#
+# Nothing upstream sets it:
+#   * the SR-IOV operator's rendered drop-in only sets other_config:hw-offload=true and ignores
+#     ovsHardwareOffloadConfig.otherConfig (verified: changing otherConfig does not re-render);
+#   * the Spectrum-X flowcontroller's 20-xplane-safe-start.conf only strips stale doca uplinks;
+#   * NVIDIA's Spectrum-X automation repo has no ovs-vsctl/doca-init/datapath_type references.
+#
+# Without it OVS cannot attach the doca uplinks:
+#   could not open network device eth_r0_p0 (Address family not supported by protocol)
+# and XPlane fails with "Failed to read topology from OVSDB".
+#
+# The value does persist in /etc/openvswitch/conf.db across reboots, so an OVSDB-only deployment can
+# appear to work from cached state. This unit exists so the setting is declared and reproducible, and
+# survives any reset of the OVS database instead of depending on that cache.
+apiVersion: machineconfiguration.openshift.io/v1
+kind: MachineConfig
+metadata:
+  labels:
+    machineconfiguration.openshift.io/role: worker
+  name: 99-worker-spectrum-x-ovs-doca-init
+spec:
+  config:
+    ignition:
+      version: 3.5.0
+    systemd:
+      units:
+        - name: ovs-vswitchd.service
+          dropins:
+            - name: 15-doca-init.conf
+              contents: |
+                [Service]
+                ExecStartPre=/bin/ovs-vsctl --no-wait set Open_vSwitch . other_config:doca-init=true
+                # rev: 2026-11-09T15:45Z - rollout to restore tray 14 ovs-vswitchd after DOCA/DPDK wedge

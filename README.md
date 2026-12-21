@@ -13,7 +13,7 @@
   - [Set Core User Password for Troubleshooting](#set-core-user-password-for-troubleshooting)
   - [Set Hugepages and IOMMU off](#set-hugepages-and-iommu-off)
   - [NIC Interface Name Template](#NIC-Interface-Name-Template)
-  - [Disable ACS in all NVIDIA PCIe devices](#disable-acs-in-all-nvidia-pcie-devices)
+  - [Selective PCIe ACS policy for GPUDirect (mc-acs-gpudirect)](#selective-pcie-acs-policy-for-gpudirect-mc-acs-gpudirect)
   - [Increase memlock Limit for RDMA](#increase-memlock-limit-for-rdma)
   - [Configuring NFD Operator](#configuring-nfd-operator)
   - [Configuring SRIOV Operator](#configuring-sriov-operator)
@@ -374,14 +374,51 @@ NAME    DATA   AGE
 ra2.3   1      36m
 ~~~
 
-## Disable ACS in all NVIDIA PCIe devices
+## Selective PCIe ACS policy for GPUDirect (mc-acs-gpudirect)
 
-When ACS (Advanced Control Services) is enabled, it can degrade performance on the Spectrum-X fabric. The following machine config will make sure ACS is disabled at boot time in the worker nodes.
+ACS (Access Control Services) controls PCIe peer-to-peer. Getting it **wrong**
+breaks GPUDirect RDMA: with ACS fully disabled (`0000`, the blunt approach),
+the CX8 Data-Direct DMA function and the GB300 GPU end up in **different
+IOMMU groups**, and NCCL's dmabuf registration fails:
+
+```
+mlx5dv_reg_dmabuf_mr failed with error 524
+```
+
+The fix is NVIDIA's **selective** policy (from `rdma_topo`, available inside
+the workload pods at `/usr/sbin/rdma_topo`): root ports get `xx111x0`
+(Source Validation off so the GPU and its paired DD function share one IOMMU
+group) and switch DSPs get `xx110x1`/`xx101x1` — applied as **one quoted
+kernelArgument**:
 
 ~~~bash
-$ oc create -f config/machineconfig-worker-disable-acs.yaml
-machineconfig.machineconfiguration.openshift.io/99-worker-disable-pcie-acs created
+$ oc apply -f config/mc-acs-gpudirect.yaml
+machineconfig.machineconfiguration.openshift.io/99-worker-acs-gpudirect created
 ~~~
+
+This rolls the workers (one at a time). After the rollout, verify from any
+workload pod:
+
+~~~bash
+$ oc exec -n default <workload-pod> -- rdma_topo check   # expect OK=45 FAIL=0
+$ oc exec -n default <workload-pod> -- grep -c "pci=config_acs" /proc/cmdline  # 1
+~~~
+
+**Generate the policy for your own trays** (byte-identical on GB300 NVL72
+trays, but always verify):
+
+~~~bash
+$ oc exec -n default <workload-pod> -- rdma_topo write-grub-acs -n
+~~~
+
+> ⚠️ **Do not use the old blunt disable-acs script** (writing ACS control
+> `0000` on every device): it produces the IOMMU-group split above and the
+> NCCL `error 524` crash. It has been removed from `config/`.
+>
+> ⚠️ **The quoting matters**: the `pci=config_acs="..."` value MUST stay one
+> quoted word. If grub truncates it at the first `;`, the hugepages/iommu
+> kernel args are silently dropped → nodes boot without hugepages →
+> ovs-vswitchd EAL init fails → kubelet never starts (dark node).
 
 ## Increase memlock Limit for RDMA
 
@@ -1327,6 +1364,40 @@ lldpd-container-zqnvf   1/1     Running   0          62s   10.6.135.218   nvd-sr
 If evertything looks okay we can move onto the next section.
 
 ## Configuring OVS Offload
+
+OVS-DOCA requires `doca-init=true` in OVSDB so ovs-vswitchd initializes its
+DOCA/DPDK datapath. The node OS image already carries the DOCA userspace
+(Phase 0); enable the datapath with the drop-in MC and the RDMA device
+renames with the rename MC (both verified on cp-7):
+
+~~~bash
+$ oc apply -f config/mc-ovs-doca-init.yaml
+machineconfig.machineconfiguration.openshift.io/99-worker-spectrum-x-ovs-doca-init created
+
+$ oc apply -f config/mc-rdma-rename.yaml
+machineconfig.machineconfiguration.openshift.io/99-worker-spectrum-x-rdma-rename created
+~~~
+
+Verify on a worker:
+
+~~~bash
+$ oc debug node/compute-tray-3 -- chroot /host ovs-vsctl get Open_vSwitch . other_config
+{..., doca-init="true", ...}
+
+$ oc debug node/compute-tray-3 -- chroot /host ls /sys/class/infiniband/
+roce_r0 roce_r1 roce_r2 roce_r3 ...        # rail PFs renamed at boot
+~~~
+
+> **About `mc-rdma-rename`**: the nic-configuration-operator's own rename
+> rule calls `/usr/bin/rdma`, which does not exist on RHCOS (iproute2 is
+> `/usr/sbin/rdma`) — so its rule silently never fires. This MC ships a boot
+> script that rewrites the operator's own mapping into a corrected udev rule
+> (`add|change`, correct binary path) and converges devices that already
+> exist. It also covers the missing `[Install]` section in the operator's
+> unit (create the wants-symlink manually once if needed).
+
+> **Hugepages are a prerequisite**: OVS-DOCA EAL init needs the per-NUMA 2M
+> pages (see [Set Hugepages and IOMMU off](#set-hugepages-and-iommu-off)).
 
 Before we configure OVS Offload let's disable Mellanox plugin.
 
