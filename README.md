@@ -293,36 +293,66 @@ Before completing this section make sure to test that it is possible to login as
 
 ## Set Hugepages and IOMMU off
 
-Now we need to enable a few kernel arguments which include the blacklisting of irdma, hugepages and enabling iommu.  This can be achieved by generating the following machine configuration.
+This MachineConfig sets the per-NUMA-node 2M hugepages and blacklists `irdma`
+(the Intel RDMA driver must never bind the NVIDIA NICs). Apply it after the
+workers run the custom el10nv image (Phase 0):
 
 ~~~bash
-$ cat <<EOF > 99-machineconfig-kernel-args-hugepages.yaml
-apiVersion: machineconfiguration.openshift.io/v1
-kind: MachineConfig
-metadata:
-  labels:
-    machineconfiguration.openshift.io/role: worker
-  name: 99-kernel-args-hugepages
-spec:
-  kernelArguments:
-    - module_blacklist=irdma
-    - default_hugepagesz=1G
-    - hugepagesz=1G
-    - hugepages=16
-    - intel_iommu=on
-    - iommu=pt
-    - pci=realloc=on
-EOF
+$ oc apply -f config/99-machineconfig-kernel-args-hugepages.yaml
+machineconfig.machineconfiguration.openshift.io/99-kernel-args-hugepages configured
 ~~~
 
-Using the file we generated above we can create the machine configuration on the cluster.  This will cause nodes to reboot in a rolling fashion and can be monitored with `oc get mcp`.
+This rolls the workers (rebooting one at a time, watch `oc get mcp`).
+
+**What the el10nv kernel requires — do NOT use the classic x86 args:**
+
+- `default_hugepagesz=2M hugepagesz=2M` — the el10nv 64K kernel has **no 1G
+  hugepages**; `hugepagesz=1G hugepages=16` is silently ignored and you boot
+  with zero pages, which kills OVS-DOCA at EAL init
+  (`EAL: Cannot get hugepage information` → ovs-vswitchd fails → kubelet
+  never starts → node stuck NotReady).
+- `hugepages=0:2048,1:2048` — **per-NUMA allocation**. A plain
+  `hugepages=4096` lands every page on node 0; DPDK allocates per socket and
+  the NICs on node 1 then fail (`Cannot allocate ethdev shared data`).
+- `module_blacklist=irdma` — keep, regardless of architecture.
+- ~~`intel_iommu=on iommu=pt pci=realloc=on`~~ — these are x86-only and do
+  nothing on aarch64. The IOMMU arguments on this platform come from the
+  **`os-layer-gb300-rh4nv`** MachineConfig (shipped with the image layer):
+
+  | Argument | Purpose |
+  |---|---|
+  | `iommu.passthrough=1` | identity-mapped DMA (GPUDirect path) |
+  | `iommu.strict=0` | lazy IOVA unmap for performance |
+  | `arm-smmu-v3.disable_bypass=0` | allow SMMU bypass where supported |
+
+  No separate apply is needed for these — they are part of the OS image
+  layer MC applied in Phase 0.
+
+**The complete live kernel argument set on a worker** (for verification):
 
 ~~~bash
-$ oc create -f config/99-machineconfig-kernel-args-hugepages.yaml
-machineconfig.machineconfiguration.openshift.io/99-kernel-args-hugepages created
+$ oc debug node/compute-tray-3 -- chroot /host cat /proc/cmdline | tr ' ' '\n' | grep -E "hugepages|iommu|irdma|smmu|acs"
+module_blacklist=irdma
+default_hugepagesz=2M
+hugepagesz=2M
+hugepages=0:2048,1:2048
+iommu.passthrough=1
+iommu.strict=0
+arm-smmu-v3.disable_bypass=0
 ~~~
 
-To validate this has been configured we can use `dmesg` output and `oc describe node` to see iommu and hughpages are set or even better with `cat /proc/cmdline` in each node.
+(the `pci=config_acs=...` argument also appears once the ACS policy from the
+[Disable ACS in all NVIDIA PCIe devices](#disable-acs-in-all-nvidia-pcie-devices)
+section is applied.)
+
+**Verify the pages landed per node:**
+
+~~~bash
+$ oc debug node/compute-tray-3 -- chroot /host bash -c \
+  'cat /sys/devices/system/node/node*/hugepages/hugepages-2048kB/nr_hugepages'
+2048
+2048
+~~~
 
 ## Spectrum-X Ethernet Profile
 
