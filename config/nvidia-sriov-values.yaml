@@ -1,0 +1,33 @@
+# NVIDIA SR-IOV operator values (separate helm release, nvidia-network-operator ns)
+# Matches the live cp-7 deployment. Images aligned to NNO network-operator-v26.7.0.
+imagePullSecrets:
+- ngc-secret
+images:
+  ibSriovCni: nvcr.io/nvidia/mellanox/ib-sriov-cni:network-operator-v26.7.0
+  operator: nvcr.io/nvidia/mellanox/sriov-network-operator:network-operator-v26.7.0
+  ovsCni: nvcr.io/nvidia/mellanox/ovs-cni-plugin:network-operator-v26.7.0
+  rdmaCni: nvcr.io/nvidia/mellanox/rdma-cni:network-operator-v26.7.0
+  resourcesInjector: ghcr.io/k8snetworkplumbingwg/network-resources-injector:v1.7.0
+  sriovCni: nvcr.io/nvidia/mellanox/sriov-cni:network-operator-v26.7.0
+  sriovConfigDaemon: nvcr.io/nvidia/mellanox/sriov-network-operator-config-daemon:network-operator-v26.7.0
+  sriovDevicePlugin: nvcr.io/nvidia/mellanox/sriov-network-device-plugin:network-operator-v26.7.0
+  sriovDraDriver: nvcr.io/nvidia/mellanox/dra-driver-sriov:network-operator-v26.7.0
+  webhook: nvcr.io/nvidia/mellanox/sriov-network-operator-webhook:network-operator-v26.7.0
+operator:
+  admissionControllers:
+    enabled: false
+  clusterType: openshift
+  cniBinPath: /var/lib/cni/bin
+  resourcePrefix: nvidia.com
+sriovOperatorConfig:
+  configDaemonNodeSelector:
+    feature.node.kubernetes.io/pci-15b3.sriov.capable: "true"
+    network.nvidia.com/operator.mofed.wait: "false"
+    network.nvidia.com/operator.nic-configuration.wait: "false"
+    node-role.kubernetes.io/worker: ""
+  configurationMode: daemon
+  deploy: true
+  disablePlugins:
+  - mellanox
+  featureGates:
+    manageSoftwareBridges: true
