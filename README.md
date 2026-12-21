@@ -702,10 +702,17 @@ spectrum-x-flowcontroller-xxxxx            1/1     Running   0          5m
 
 With the NVIDIA Network operator up we need to create the NicClusterPolicy custom resource file. The NicClusterPolicy contains all the sub-components that NVIDA Network Operator can deploy.  It is used to deploy DOCA MOFED, Spectrum-X Operator and Nic Configuration Operator.  
 
-However before we can setup our NicClusterPolicy we need to create a persistent volume claim for the Nic firmware to reside which will be referenced in our NicClusterPolicy.   The example below for `nic-fw-storage-pvc` is a persistent volume claim using an existing NFS server. The NFS server could be a share from any NFS location just adjust to fit the environment where this is being deployed.
+Before we can setup our NicClusterPolicy we need to create a persistent volume claim for the Nic firmware to reside which will be referenced in our NicClusterPolicy. The PVC uses an NFS share from the bastion (the same share that serves the firmware HTTP source). The PV/PVC pair uses **no StorageClass** — the PVC binds directly to the PV via `volumeName`.
+
+The combined PV+PVC file is in `config/nfs-pv-pvc.yaml`:
 
 ~~~bash
-$ cat <<EOF > nfs-pv.yaml
+$ oc apply -f config/nfs-pv-pvc.yaml
+persistentvolume/nfs-nic-fw-storage created
+persistentvolumeclaim/nic-fw-storage-pvc created
+~~~
+
+~~~yaml
 apiVersion: v1
 kind: PersistentVolume
 metadata:
@@ -716,36 +723,17 @@ spec:
   accessModes:
     - ReadWriteMany
   persistentVolumeReclaimPolicy: Retain
+  mountOptions:
+    - nfsvers=4.1
   nfs:
-    server: nvd-srv-39.nvidia.eng.rdu2.dc.redhat.com
-    path: /home/nfs-share/nic-fw-storage
-EOF
-~~~
-
-With the persistent volume file generated we can now create it on the cluster.
-
-~~~bash
-$ oc create -f nfs-pv.yaml
-persistentvolume/nfs-nic-fw-storage created
-~~~
-
-We can validate the persistent volume is in place by the following.
-
-~~~bash
-$ oc get pv
-NAME                 CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS      CLAIM   STORAGECLASS   VOLUMEATTRIBUTESCLASS   REASON   AGE
-nfs-nic-fw-storage   10Gi       RWX            Retain           Available                          <unset>                          3s
-~~~
-
-Next we will need to create a persistent volume claim to bind to the peristent volume we created above.   The file will look similar to the one below.
-
-~~~bash
-$ cat <<EOF > nfs-pvc.yaml
+    server: 172.16.0.1          # the bastion (see firmware-storage section)
+    path: /nic-fw-storage       # NFSv4-relative (v4 root = /home/nfs-share on the bastion)
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: nic-fw-storage-pvc
-  namespace: nvidia-network-operator
+  namespace: nvidia-network-operator    # NNO helm-installed namespace
 spec:
   accessModes:
     - ReadWriteMany
@@ -753,19 +741,22 @@ spec:
     requests:
       storage: 10Gi
   volumeName: nfs-nic-fw-storage
-EOF
 ~~~
 
-Now we can create the persistent volume claim.
+> **Adjust for your environment**: `server` must point to your NFS host and
+> `path` to the NFS export. The example uses the bastion's secondary
+> interface (`172.16.0.1`) which also serves the firmware HTTP source on
+> port 8000. The `nfsvers=4.1` mount option is required for the NFSv4
+> relative path. Reclaim policy is `Retain` — the firmware data survives
+> even if the PVC is deleted.
+
+Validate the PV is in place and the PVC is bound:
 
 ~~~bash
-$ oc create -f nfs-pvc.yaml
-persistentvolumeclaim/nic-fw-storage-pvc created
-~~~
+$ oc get pv nfs-nic-fw-storage
+NAME                 CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS   CLAIM                                       STORAGECLASS   VOLUMEATTRIBUTESCLASS   REASON   AGE
+nfs-nic-fw-storage   10Gi       RWX            Retain           Bound    nvidia-network-operator/nic-fw-storage-pvc                          <unset>                          13s
 
-We can validate the volume is bound by the following.
-
-~~~bash
 $ oc get pvc -n nvidia-network-operator
 NAME                 STATUS   VOLUME               CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
 nic-fw-storage-pvc   Bound    nfs-nic-fw-storage   10Gi       RWX                           <unset>                 13s
