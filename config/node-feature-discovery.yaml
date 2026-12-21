@@ -1,0 +1,28 @@
+apiVersion: nfd.openshift.io/v1
+kind: NodeFeatureDiscovery
+metadata:
+  name: nfd-instance
+  namespace: openshift-nfd
+spec:
+  instance: ''
+  enableTaints: false
+  operand:
+    servicePort: 12000
+    # Restrict workers to the arm64 compute trays - the (amd64) control
+    # plane gets no nfd-worker pods.
+    workerNodeSelector:
+      kubernetes.io/arch: arm64
+  prunerOnDelete: false
+  topologyUpdater: false
+  workerConfig:
+    configData: |
+      core:
+        sleepInterval: 60s
+      sources:
+        pci:
+          deviceClassWhitelist:
+            - "02"       # network controllers (covers 0200/0207 - BlueField DPUs)
+            - "03"       # display controllers (GPUs)
+            - "12"       # processing accelerators (NVIDIA devices)
+          deviceLabelFields:
+            - "vendor"

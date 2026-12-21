@@ -446,10 +446,14 @@ This will cause the worker nodes to reboot in a rolling fashion, which can be mo
 
 The Node Feature Discovery (NFD) operator manages the detection of hardware features and configuration in an OpenShift Container Platform cluster by labeling the nodes with hardware-specific information. NFD labels the host with node-specific attributes, such as PCI cards, kernel, operating system version, and so on.
 
-We need to create the NodeFeatureDiscovery instance custom resource file. Note that we add entries to the default deviceClasseWhiteList field, so that to support more network adapters, such as the NVIDIA BlueField DPUs.
+We need to create the NodeFeatureDiscovery instance custom resource. The settings below match the live instance on cp-7:
 
 ~~~bash
-$ cat <<EOF > nfd-instance.yaml 
+$ oc apply -f config/node-feature-discovery.yaml
+nodefeaturediscovery.nfd.openshift.io/nfd-instance configured
+~~~
+
+~~~yaml
 apiVersion: nfd.openshift.io/v1
 kind: NodeFeatureDiscovery
 metadata:
@@ -457,8 +461,13 @@ metadata:
   namespace: openshift-nfd
 spec:
   instance: ''
+  enableTaints: false
   operand:
     servicePort: 12000
+    # Restrict workers to the arm64 compute trays - the (amd64) control plane
+    # gets no nfd-worker pods.
+    workerNodeSelector:
+      kubernetes.io/arch: arm64
   prunerOnDelete: false
   topologyUpdater: false
   workerConfig:
@@ -468,36 +477,53 @@ spec:
       sources:
         pci:
           deviceClassWhitelist:
-            - "02"
-            - "03"
-            - "0200"
-            - "0207"
-            - "12"
+            - "02"       # network controllers (covers 0200/0207 - BlueField DPUs)
+            - "03"       # display controllers (GPUs)
+            - "12"       # processing accelerators (NVIDIA devices)
           deviceLabelFields:
             - "vendor"
-EOF
 ~~~
 
-With our instance custom resource file generated we can create it on the cluster.
+> **`deviceLabelFields: [vendor]` matters** — with the default
+> `[vendor, device]` the vendor-only `pci-10de.present` /
+> `pci-15b3.present` labels are not produced and nothing downstream
+> (SR-IOV operator, NNO daemonsets) can schedule. If labels are missing,
+> patch the instance and bounce the workers:
+>
+> ~~~bash
+> $ oc patch nodefeaturediscovery nfd-instance -n openshift-nfd --type=merge -p '
+> spec:
+>   workerConfig:
+>     configData: |
+>       core:
+>         sleepInterval: 60s
+>       sources:
+>         pci:
+>           deviceClassWhitelist: ["02","03","12"]
+>           deviceLabelFields: [vendor]
+> '
+> $ oc delete pod -n openshift-nfd -l app=nfd-worker   # bounce to relabel
+> ~~~
 
-~~~bash
-$ oc create -f nfd-instance.yaml
-nodefeaturediscovery.nfd.openshift.io/nfd-instance created
-~~~
-
-Finally we can validate our instance is up and running by again looking at the pods under the openshift-nfd namespace.
+Validate the instance is up and running by looking at the pods under the `openshift-nfd` namespace — with the arm64 selector there are exactly **two** workers (one per compute tray):
 
 ~~~bash
 $ oc get pods -n openshift-nfd
 NAME                                      READY   STATUS    RESTARTS   AGE
-nfd-controller-manager-6679c598b9-skbsm   1/1     Running   0          46m
-nfd-gc-64d68c6fcf-6mgqx                   1/1     Running   0          8m1s
-nfd-master-7977c86865-sgtrw               1/1     Running   0          8m1s
-nfd-worker-4pf44                          1/1     Running   0          8m1s
-nfd-worker-8z4rt                          1/1     Running   0          8m1s
-nfd-worker-m7pfc                          1/1     Running   0          8m1s
-nfd-worker-r2fhd                          1/1     Running   0          8m1s
-nfd-worker-svcg6                          1/1     Running   0          8m1s
+nfd-controller-manager-bfd9c9d47-7zflx    1/1     Running   0          28d
+nfd-gc-67987569d4-97m95                   1/1     Running   0          28d
+nfd-master-f795d7794-2w5wz                1/1     Running   0          28d
+nfd-worker-65gcg                          1/1     Running   0          28d
+nfd-worker-gxnj8                          1/1     Running   0          28d
+~~~
+
+And verify the labels the whole stack depends on:
+
+~~~bash
+$ oc get nodes -L feature.node.kubernetes.io/pci-15b3.present
+NAME            STATUS   ...   FEATURE.NODE.KUBERNETES.IO/PCI-15B3.PRESENT
+compute-tray-3  Ready    ...   true
+compute-tray-12 Ready    ...   true
 ~~~
 
 If everything looks good we can continue onto the next section of the document.
