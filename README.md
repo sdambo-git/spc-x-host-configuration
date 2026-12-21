@@ -1,6 +1,6 @@
-# Spectrum-X Host Configuration on OpenShift
+# Spectrum-X Host Configuration on OpenShift 4.22
 
-**Goal**: The goal of this document is to document the configuration steps to make OpenShift worker nodes configured for Spectrum-X Single Plane.
+**Goal**: The goal of this document is to document the configuration steps to make OpenShift worker nodes configured for Spectrum-X Multi Plane.
 
 ## Workflow Sections
 
@@ -33,9 +33,9 @@
 
 ## Environment
 
-The host environment for this document was a 5 node cluster where the control plane was virtualized and the two worker nodes were Dell XE9680 H200s running OpenShift 4.20 & 4.21 with Local Volume Storage Operator already configured.  The NFD, SR-IOV, NMState, NVIDIA Network, NVIDIA Maintenance and NVIDIA GPU operators were all installed but need to be configured.
+The host environment for this document was a 3 node cluster where the control plane was SNO and the two worker nodes were Dell XE9680 H200s running OpenShift 4.22 with Local Volume Storage Operator already configured.  The NFD, SR-IOV, NMState, NVIDIA Network, NVIDIA Maintenance and NVIDIA GPU operators were all installed but need to be configured.
 
-<img src="spx.jpg" style="width: 1000px;" border=0/>
+<img src="spx_multi.png" style="width: 1000px;" border=0/>
 
 ## Create the NGC staging pull secret
 
