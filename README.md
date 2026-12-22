@@ -925,17 +925,23 @@ we've observed:
 
 ## NIC Interface Name Template
 
-Create the NicInterfaceNameTemplate.yaml CRD in the NVIDIA Network Operator to rename the
-interfaces according to the SuperNIC Interfaces Renaming convention. Set the number of PFs per
-SuperNIC ( NUM_PFS ) based on the NIC breakout configuration (x1, x2 or x4) and set the PF PCI
-addresses ( PCI_ADD ). Obtain these PCI addresses from the `mst status -v` command output.
+Create the NicInterfaceNameTemplate CR to rename the interfaces according to
+the Spectrum-X multi-plane naming convention. On cp-7 (GB300 NVL72 trays),
+each of the 4 ConnectX-8 SuperNICs carries **2 PFs per NIC** (`pfsPerNic: 2`)
+at the PCI addresses `0000:03`, `0002:03`, `0010:03`, `0012:03`.
+
+The file is in `config/nic_interface_name_template/NicInterfaceNameTemplate.yaml`:
 
 ~~~bash
-$ cat <<EOF >  NicInterfaceNameTemplate.yaml
+$ oc apply -f config/nic_interface_name_template/NicInterfaceNameTemplate.yaml
+nicinterfacenametemplate.configuration.net.nvidia.com/nic-rename-for-spectrum-x created
+~~~
+
+~~~yaml
 apiVersion: configuration.net.nvidia.com/v1alpha1
 kind: NicInterfaceNameTemplate
 metadata:
-  name: spectrum-x-interface-names
+  name: nic-rename-for-spectrum-x
   namespace: nvidia-network-operator
 spec:
   nodeSelector:
@@ -944,31 +950,44 @@ spec:
   rdmaDevicePrefix: "roce_r%rail_id%"
   netDevicePrefix: "eth_r%rail_id%_p%plane_id%"
   railPciAddresses:
-    - ["0000:17:00.0"]
-    - ["0000:39:00.0"]
-    - ["0000:5f:00.0"]
-    - ["0000:70:00.0"]
-    - ["0000:97:00.0"]
-    - ["0000:b9:00.0"]
-    - ["0000:dc:00.0"]
-    - ["0000:ed:00.0"]
-EOF
+    - ["0000:03:00.0" , "0000:03:00.1"]     # rail0
+    - ["0002:03:00.0" , "0002:03:00.1"]     # rail1
+    - ["0010:03:00.0" , "0010:03:00.1"]     # rail2
+    - ["0012:03:00.0" , "0012:03:00.1"]     # rail3
 ~~~
 
-We have the yaml file in the config folder in this repository, we should apply it by:
+With `pfsPerNic: 2` and `netDevicePrefix: eth_r%rail_id%_p%plane_id%`, the
+interfaces on both workers are renamed to:
 
-~~~bash
-$ oc create -f config/nic_interface_name_template/NicInterfaceNameTemplate.yaml
-~~~
-For example With pfsPerNic​: 2 and netDevicePrefix​: eth_r%rail_id%_p%plane_id%​, the interfaces on both workers are renamed to:
+~~~text
+  0000:03:00.0 => eth_r0_p0    0000:03:00.1 => eth_r0_p1
+  0002:03:00.0 => eth_r1_p0    0002:03:00.1 => eth_r1_p1
+  0010:03:00.0 => eth_r2_p0    0010:03:00.1 => eth_r2_p1
+  0012:03:00.0 => eth_r3_p0    0012:03:00.1 => eth_r3_p1
 
-~~~bash
-  0000:27:00.0 => eth_r0_p0    0000:27:00.1 => eth_r0_p1
-  0000:e1:00.0 => eth_r1_p0    0000:e1:00.1 => eth_r1_p1
-  0000:bf:00.0 => eth_r2_p0    0000:bf:00.1 => eth_r2_p1
-  0000:c4:00.0 => eth_r3_p0    0000:c4:00.1 => eth_r3_p1
+  RDMA (first PF only): roce_r0, roce_r1, roce_r2, roce_r3
 ~~~
 
+> **ORDERING (learned the hard way):**
+> 1. NFD labels present (`config/node-feature-discovery.yaml` applied)
+> 2. NicClusterPolicy status=ready (`config/nicclusterpolicy.yaml`) — the
+>    nic-configuration-daemon must be running on the trays or this CR does
+>    nothing.
+> 3. Only then apply this file.
+
+> **GOTCHAS:**
+> - **This CR is deleted if the NicClusterPolicy is deleted** (operator
+>    cleanup cascade) — re-apply it after any NCP recreation.
+> - **RDMA renames**: the daemon's udev rule (`10-nic-rdma-interface-naming.rules`)
+>    calls `/usr/bin/rdma`, which does NOT exist on RHCOS/RHEL 10 (iproute2
+>    is `/usr/sbin/rdma`) — the rule silently fails at every boot. The
+>    netdev renames use udev `NAME=` and work fine. The durable fix is
+>    `config/mc-rdma-rename.yaml` (the boot-time script that rewrites the
+>    operator's own mapping into a corrected udev rule + converges existing
+>    devices), applied in the OVS Offload section.
+> - **Verify PCI addresses per tray** before applying — they are hardware
+>    specific. Get them from `mst status -v` or `lspci | grep Mellanox` on
+>    a worker node.
 
 ## Configuring Nic Firmware
 

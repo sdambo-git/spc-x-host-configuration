@@ -1,20 +1,36 @@
+# NicInterfaceNameTemplate — matches the live cp-7 CR
+# Renames the 8 CX-8 rail NICs to Spectrum-X multi-plane names:
+#   netdev: eth_r<rail>_p<plane>   (applied LIVE by the config daemon)
+#   rdma:   roce_r<rail>           (first PF of each rail only)
+#
+# ORDERING (all required, learned the hard way):
+#   1. NFD labels present (node-feature-discovery.yaml applied)
+#   2. NicClusterPolicy status=ready — the nic-configuration-daemon must
+#      be running on the trays or this CR does nothing.
+#   3. Only then apply this file.
+#
+# GOTCHAS:
+# - This CR is DELETED if the NicClusterPolicy is deleted (operator
+#   cleanup cascade) — re-apply it after any NCP recreation.
+# - RDMA renames: the daemon's udev rule calls /usr/bin/rdma which doesn't
+#   exist on RHCOS (iproute2 is /usr/sbin/rdma) — the rule silently fails.
+#   Netdev renames work fine. The durable fix is mc-rdma-rename.yaml (the
+#   boot-time script), applied in the OVS Offload section.
+# - Verify PCI addresses per tray before applying (rails are 0000:03,
+#   0002:03, 0010:03, 0012:03 on this cluster's GB300 NVL72 trays).
 apiVersion: configuration.net.nvidia.com/v1alpha1
 kind: NicInterfaceNameTemplate
 metadata:
-  name: spectrum-x-interface-names
+  name: nic-rename-for-spectrum-x
   namespace: nvidia-network-operator
 spec:
   nodeSelector:
     node-role.kubernetes.io/worker: ""
-  pfsPerNic: 1
+  pfsPerNic: 2
   rdmaDevicePrefix: "roce_r%rail_id%"
   netDevicePrefix: "eth_r%rail_id%_p%plane_id%"
   railPciAddresses:
-    - ["0000:17:00.0"]
-    - ["0000:39:00.0"]
-    - ["0000:5f:00.0"]
-    - ["0000:70:00.0"]
-    - ["0000:97:00.0"]
-    - ["0000:b9:00.0"]
-    - ["0000:dc:00.0"]
-    - ["0000:ed:00.0"]
+    - ["0000:03:00.0" , "0000:03:00.1"]     # rail0
+    - ["0002:03:00.0" , "0002:03:00.1"]     # rail1
+    - ["0010:03:00.0" , "0010:03:00.1"]     # rail2
+    - ["0012:03:00.0" , "0012:03:00.1"]     # rail3
