@@ -1,0 +1,60 @@
+# SpectrumXRailPoolConfig — THE central Spectrum-X CR.
+# Verified against the live CR on 2026-12-22 (spec identical; both nodes
+# state=Succeeded).
+#
+# From this one CR the spectrum-x operator generates:
+#   - SriovNetworkNodePolicy rail0-3 + railN-unused  (VF + switchdev config)
+#   - OVSNetwork rail0-3                            (-> NADs in default ns)
+#   - SriovNetworkPoolConfig "rails"                (OVS offload + rdmaMode)
+#   - xplane-ds DaemonSet                           (br-xplane / br-rail-railN)
+# Nothing rail-related exists on the workers until this is applied.
+#
+# - namespace: nvidia-network-operator — the namespace the Spectrum-X stack
+#   watches; all generated objects land there too (except the NADs, which go
+#   to networkNamespace: default).
+# - pfNames: BOTH planes per rail — eth_r<rail>_p0 (used) + _p1 (unused).
+#   The NicInterfaceNameTemplate renames produce these names; a bare
+#   "eth_rN" matches no interface and the generated policies select nothing.
+# - cidrPoolRef: the nv-ipam CIDRPool names from config/cidrpools.yaml —
+#   they must already exist in this namespace or pod sandbox creation fails
+#   with "configuration for pool rail-N not found".
+# - mtu: 9216 per NVIDIA's Spectrum-X requirement (the live CR runs 9216;
+#   the NADs and the rail policies inherit it).
+# - maxUnavailable: 1 — the operator's default (one node at a time).
+#
+# PREREQ: apply config/xplane-scc.yaml FIRST — the xplane-ds DaemonSet this
+# CR deploys crash-loops on SCC with the default service account (see the
+# README section).
+apiVersion: spectrumx.nvidia.com/v1alpha2
+kind: SpectrumXRailPoolConfig
+metadata:
+  name: rails
+  namespace: nvidia-network-operator
+spec:
+  draEnabled: false
+  maxUnavailable: 1
+  nodeSelector:
+    node-role.kubernetes.io/worker: ""
+  networkNamespace: default
+  numVfs: 1
+  railTopology:
+    - name: rail0
+      nicSelector:
+        pfNames: ["eth_r0_p0", "eth_r0_p1"]
+      cidrPoolRef: rail-0
+      mtu: 9216
+    - name: rail1
+      nicSelector:
+        pfNames: ["eth_r1_p0", "eth_r1_p1"]
+      cidrPoolRef: rail-1
+      mtu: 9216
+    - name: rail2
+      nicSelector:
+        pfNames: ["eth_r2_p0", "eth_r2_p1"]
+      cidrPoolRef: rail-2
+      mtu: 9216
+    - name: rail3
+      nicSelector:
+        pfNames: ["eth_r3_p0", "eth_r3_p1"]
+      cidrPoolRef: rail-3
+      mtu: 9216

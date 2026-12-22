@@ -1,0 +1,124 @@
+# Workload DaemonSet for Spectrum-X rail validation + NCCL testing.
+# Mirrors the as-built file on the bastion
+# (~/workspaces/spectrumx/multi_plane_yamls/nvidiatools-workload-daemonset.yaml)
+# with two fixes: the stale "image is public" comment corrected (the image is
+# PRIVATE — anonymous pulls get "unauthorized") and a duplicated trailing
+# imagePullSecrets key removed (identical value, last-wins).
+#
+# - One privileged pod per GB300 worker (compute-tray-3, compute-tray-12).
+# - Reserves all 4 GPUs + the single workload VF of each rail:
+#   numVfs=1 + rdmaMode=exclusive in the SpectrumXRailPoolConfig means
+#   exactly one VF per rail per node; the p1 plane gets its own
+#   nvidia.com/railN-unused resources.
+# - k8s.v1.cni.cncf.io/networks attaches net_r0..net_r3 from the NADs the
+#   SpectrumXRailPoolConfig generates in the default namespace; each VF gets
+#   its /31 address from the matching CIDR pool and its RDMA device moves
+#   into the pod as rdma_railN.
+# - 16Gi memory-backed /dev/shm counts toward the 32Gi container memory
+#   limit.
+# - The image is PRIVATE: the pods reference sdambo-pull-secret (default ns)
+#   by exact name — see the Pull secrets section.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nvidiatools-workload
+  namespace: default
+automountServiceAccountToken: false
+---
+# Allow only this service account to use the privileged SCC in spectrum-x.
+# Applying this binding requires permission to grant use of that SCC.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nvidiatools-workload-privileged-scc
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:privileged
+subjects:
+  - kind: ServiceAccount
+    name: nvidiatools-workload
+    namespace: default
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nvidiatools-workload
+  namespace: default
+spec:
+  selector:
+    matchLabels:
+      app: nvidiatools-workload
+  template:
+    metadata:
+      labels:
+        app: nvidiatools-workload
+      annotations:
+        k8s.v1.cni.cncf.io/networks: |-
+          [
+            {"name":"rail0","namespace":"default","interface":"net_r0"},
+            {"name":"rail1","namespace":"default","interface":"net_r1"},
+            {"name":"rail2","namespace":"default","interface":"net_r2"},
+            {"name":"rail3","namespace":"default","interface":"net_r3"}
+          ]
+    spec:
+      serviceAccountName: nvidiatools-workload
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/arch: arm64
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      - compute-tray-12
+                      - compute-tray-3
+      # DaemonSet pods must restart automatically.
+      restartPolicy: Always
+      volumes:
+        - name: shmem
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Gi
+      # the image is private - sdambo-pull-secret (default ns) is required
+      imagePullSecrets:
+        - name: sdambo-pull-secret
+      containers:
+        - name: nvidiatools-workload
+          image: quay.io/redhat_emp1/ecosys-nvidia/nvidia-tools:el9-arm64-0.3.1
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: INSTALL_RDMA_TOOLS
+              value: "true"
+          # Each pod reserves all four GPUs and the sole workload VF on each rail.
+          # Pair application ranks by GPU PCI address with rdma_railN:
+          #   rail0 -> 0009:06:00.0; rail1 -> 0008:06:00.0
+          #   rail2 -> 0019:06:00.0; rail3 -> 0018:06:00.0
+          resources:
+            requests:
+              cpu: "4"
+              memory: 8Gi
+              nvidia.com/gpu: "4"
+              nvidia.com/rail0: "1"
+              nvidia.com/rail1: "1"
+              nvidia.com/rail2: "1"
+              nvidia.com/rail3: "1"
+            limits:
+              # Memory-backed /dev/shm counts toward this container memory limit.
+              memory: 32Gi
+              nvidia.com/gpu: "4"
+              nvidia.com/rail0: "1"
+              nvidia.com/rail1: "1"
+              nvidia.com/rail2: "1"
+              nvidia.com/rail3: "1"
+          volumeMounts:
+            - mountPath: /dev/shm
+              name: shmem
+          securityContext:
+            privileged: true
+            capabilities:
+              add: ["IPC_LOCK"]

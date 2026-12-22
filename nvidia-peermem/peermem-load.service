@@ -1,0 +1,12 @@
+[Unit]
+Description=Load nvidia-peermem (GPU Direct RDMA) for the running kernel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/bash /var/lib/peermem/peermem-load.sh
+
+[Install]
+WantedBy=multi-user.target

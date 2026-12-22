@@ -4,20 +4,18 @@
 
 ## Workflow Sections
 
-- [Spectrum-X Host Configuration on OpenShift](#spectrum-x-host-configuration-on-openshift)
+- [Spectrum-X Host Configuration on OpenShift](#spectrum-x-host-configuration-on-openshift-422)
   - [Workflow Sections](#workflow-sections)
   - [Environment](#environment)
   - [Build the custom node image and Driver Toolkit (Phase 0)](#build-the-custom-node-image-and-driver-toolkit-phase-0)
   - [Pull secrets (quay.io, global cluster, NGC staging)](#pull-secrets-quayio-global-cluster-ngc-staging)
-  - [Reference the secret in `ncp-spectrumx.yaml`](#reference-the-secret-in-ncp-spectrumxyaml)
   - [Set Core User Password for Troubleshooting](#set-core-user-password-for-troubleshooting)
   - [Set Hugepages and IOMMU off](#set-hugepages-and-iommu-off)
-  - [NIC Interface Name Template](#NIC-Interface-Name-Template)
+  - [NIC Interface Name Template](#nic-interface-name-template)
   - [Selective PCIe ACS policy for GPUDirect (mc-acs-gpudirect)](#selective-pcie-acs-policy-for-gpudirect-mc-acs-gpudirect)
   - [Increase memlock Limit for RDMA](#increase-memlock-limit-for-rdma)
   - [Configuring NFD Operator](#configuring-nfd-operator)
   - [Configuring SRIOV Operator](#configuring-sriov-operator)
-  - [Configuring NMState Operator](#configuring-nmstate-operator)
   - [Configuring NVIDIA Network Operator](#configuring-nvidia-network-operator)
   - [Configuring NVIDIA Maintenance Operator](#configuring-nvidia-maintenance-operator)
   - [Configuring Nic Firmware](#configuring-nic-firmware)
@@ -25,7 +23,9 @@
   - [Configuring OVS Offload](#configuring-ovs-offload)
   - [Configuring RDMA and Networking Namespace](#configuring-rdma-and-networking-namespace)
   - [Configure Spectrum-X CNI](#configure-spectrum-x-cni)
+  - [Apply the SpectrumXRailPoolConfig (rails)](#apply-the-spectrumxrailpoolconfig-rails)
   - [Validate Spectrum-X Topology](#validate-spectrum-x-topology)
+  - [Deploy the workload DaemonSet (nvidiatools-workload)](#deploy-the-workload-daemonset-nvidiatools-workload)
   - [Performance Testing and Troubleshooting](#performance-testing-and-troubleshooting)
 
 
@@ -339,7 +339,7 @@ arm-smmu-v3.disable_bypass=0
 ~~~
 
 (the `pci=config_acs=...` argument also appears once the ACS policy from the
-[Disable ACS in all NVIDIA PCIe devices](#disable-acs-in-all-nvidia-pcie-devices)
+[Selective PCIe ACS policy for GPUDirect](#selective-pcie-acs-policy-for-gpudirect-mc-acs-gpudirect)
 section is applied.)
 
 **Verify the pages landed per node:**
@@ -349,6 +349,49 @@ $ oc debug node/compute-tray-3 -- chroot /host bash -c \
   'cat /sys/devices/system/node/node*/hugepages/hugepages-2048kB/nr_hugepages'
 2048
 2048
+~~~
+
+### Unlock hugepage *reservations* (the hugetlb-unlock watcher)
+
+Kernel hugepages are only half the story — **cgroup v2 tracks hugepage
+reservations separately from usage**, and `system.slice` starts at **zero**:
+
+~~~bash
+$ oc debug node/compute-tray-3 -- chroot /host cat /sys/fs/cgroup/system.slice/hugetlb.2MB.rsvd.max
+0
+~~~
+
+With `rsvd.max` at 0, `ovs-vswitchd` (a systemd service) cannot *reserve*
+hugepage-backed memory for DPDK: every DOCA port attach then fails with
+`ETHDEV: Cannot allocate ethdev shared data`, xplane crash-loops
+(`Failed to read topology from OVSDB`) and workload pods stick in
+`ContainerCreating`.
+
+**A boot-time oneshot is NOT enough** (verified on the Dec 13 reboot): the
+cgroup files do not exist until kubelet enables the `+hugetlb` controller,
+so a `Before=ovs-vswitchd` oneshot hits ENOENT, fails, and the value later
+materializes as 0. The fix deployed on cp-7 is a tiny **watcher daemon**
+that converges both 2M limit files to `max` every 2 seconds, forever — it
+wins no matter when the value appears.
+
+Deploy it on **each worker**:
+
+~~~bash
+$ oc debug node/compute-tray-3  -- chroot /host bash -s < config/hugetlb-unlock/deploy.sh
+$ oc debug node/compute-tray-12 -- chroot /host bash -s < config/hugetlb-unlock/deploy.sh
+~~~
+
+(files: `config/hugetlb-unlock/{hugetlb-unlock.service,hugetlb-unlock-watch.sh}`;
+deployed per-node, not as a MachineConfig — re-run the deploy after any node
+reprovision.)
+
+Verify, especially after a reboot:
+
+~~~bash
+$ oc debug node/compute-tray-3 -- chroot /host bash -c \
+  'systemctl is-active hugetlb-unlock && cat /sys/fs/cgroup/system.slice/hugetlb.2MB.rsvd.max'
+active
+max
 ~~~
 
 ## Spectrum-X Ethernet Profile
@@ -1165,8 +1208,13 @@ nvidia              16842752  73 nvidia_uvm,nvidia_fs,gdrdrv,nvidia_modeset
 ~~~
 
 > **GOTCHAS (learned on cp-7):**
-> - Driver DS restarts **unload nvidia-peermem** — re-run
->   `nvidia-peermem/peermem-load.sh <node>` after any driver pod recreation.
+> - nvidia-peermem is built and loaded by the scripts in
+>   [nvidia-peermem/](nvidia-peermem/) (the driver container never builds it
+>   here — no MOFED `peer_mem.h` on the host; mlx5 is the el10nv in-tree
+>   backport). Driver DS restarts **unload it** — re-run
+>   `nvidia-peermem/peermem-load.sh <node>` after any driver pod recreation;
+>   the enabled `peermem-load.service` on each node handles reboots (waits
+>   up to 15 min for the driver, then loads).
 > - Driver version changes require **rebuilding peermem** (the module links
 >   against the driver source).
 > - After each node reboot the driver takes ~5-15 min to rebuild — pods
@@ -1228,7 +1276,7 @@ sriovoperatorconfig.sriovnetwork.openshift.io/default patched
 
 On this stack (Spectrum-X rail networking) the `SriovNetworkPoolConfig` is
 **generated by the spectrum-x operator** when the `SpectrumXRailPoolConfig`
-CR is applied (see the Spectrum-X rail networking section). The operator
+CR is applied (see [Apply the SpectrumXRailPoolConfig (rails)](#apply-the-spectrumxrailpoolconfig-rails)). The operator
 injects the OVS hardware offload settings and the RDMA mode into the
 generated CR — you never create a `SriovNetworkPoolConfig` manually:
 
@@ -1283,7 +1331,9 @@ This means each RDMA device is exclusively allocated to one pod: the rdma CNI
 plugin in the NetworkAttachmentDefinitions moves the device into the pod's
 network namespace, and the device-plugin advertises each `nvidia.com/railN: 1`.
 
-## Configure Spectrum-X CNI (CIDR pools — the rest is auto-generated)
+## Configure Spectrum-X CNI
+
+*(CIDR pools are the only manual step — everything else is auto-generated)*
 
 The Spectrum-X CNI consists of nv-ipam CIDRPool CRs (for IP address
 management) and OVSNetwork CRs (for the rail network attachments). On this
@@ -1295,7 +1345,7 @@ auto-generated by the spectrum-x operator from the
 CIDR pools rail-0..3 (applied by you — this section)
         ↓
 SpectrumXRailPoolConfig "rails" (applied by you — references the pools
-  via cidrPoolRef; defined in the Spectrum-X rail networking section)
+  via cidrPoolRef; see [Apply the SpectrumXRailPoolConfig (rails)](#apply-the-spectrumxrailpoolconfig-rails))
         ↓ (spectrum-x operator auto-generates)
     ├── OVSNetwork rail0-3 (CNI config: bridge, doca, ipam, rdma QoS)
     ├── SriovNetworkNodePolicy rail0-3 (VF + switchdev config)
@@ -1419,6 +1469,148 @@ $ oc get net-attach-def rail0 -n default -o jsonpath='{.spec.config}' | jq .
 > Both come from the auto-generated OVSNetwork — you never write this JSON
 > by hand.
 
+## Apply the SpectrumXRailPoolConfig (rails)
+
+This is the CR that drives the entire rail networking — until it is applied
+there are no VFs, no switchdev, no bridges, no NADs and no rail resources on
+the workers. From this one object the spectrum-x operator generates
+everything:
+
+```
+SpectrumXRailPoolConfig "rails"    (this section — the ONLY manual rail object)
+        ↓ (spectrum-x operator reconciles)
+    ├── SriovNetworkNodePolicy rail0-3 + railN-unused (VFs, switchdev, devlink)
+    ├── OVSNetwork rail0-3 (→ NetworkAttachmentDefinitions in default)
+    ├── SriovNetworkPoolConfig "rails" (OVS offload + rdmaMode: exclusive)
+    └── xplane-ds DaemonSet (programs br-xplane and br-rail-railN)
+```
+
+### Prerequisites
+
+1. The CIDR pools exist ([Configure Spectrum-X CNI](#configure-spectrum-x-cni))
+   — `cidrPoolRef` points at them and nv-ipam watches the same namespace.
+2. The interfaces are renamed to `eth_rN_p0` / `eth_rN_p1`
+   ([NIC Interface Name Template](#nic-interface-name-template)) — the CR
+   selects PFs **by name**.
+3. The `xplane` service account + privileged SCC binding exist (below).
+
+### The xplane SCC — apply BEFORE the rail pool
+
+The xplane DaemonSet deployed by this CR runs privileged + hostNetwork. With
+the default service account OpenShift SCC admission rejects it, the DOCA
+pipelines never program (xplane crash-loops) and no pod can ever attach.
+Apply the SA + binding first:
+
+~~~bash
+$ oc apply -f config/xplane-scc.yaml
+serviceaccount/xplane created
+rolebinding.rbac.authorization.k8s.io/xplane-privileged-scc created
+~~~
+
+### Apply the CR and patch the xplane DS
+
+~~~bash
+$ oc apply -f config/SpectrumXRailPoolConfig.yaml
+spectrumxrailpoolconfig.spectrumx.nvidia.com/rails created
+
+$ oc patch ds xplane-ds -n nvidia-network-operator --type merge \
+    -p '{"spec":{"template":{"spec":{"serviceAccountName":"xplane"}}}}'
+daemonset.apps/xplane-ds patched
+~~~
+
+The operator may **revert the DS spec** on later NNO/helm reconciles — after
+every upgrade or re-apply, verify and re-patch:
+
+~~~bash
+$ oc get ds xplane-ds -n nvidia-network-operator \
+    -o jsonpath='{.spec.template.spec.serviceAccountName}'
+xplane
+~~~
+
+### Verify
+
+~~~bash
+$ oc get spectrumxrailpoolconfig rails -n nvidia-network-operator \
+    -o jsonpath='{range .status.nodeStates[*]}{.name}{"  "}{.state}{"\n"}{end}'
+compute-tray-3    Succeeded
+compute-tray-12   Succeeded
+
+$ oc get sriovnetworknodepolicy -n nvidia-network-operator --no-headers | awk '{print $1}' | sort | tr '\n' ' '
+rail0 rail0-unused rail1 rail1-unused rail2 rail2-unused rail3 rail3-unused
+
+$ oc get node compute-tray-3 -o json | jq '.status.allocatable | with_entries(select(.key|test("rail$")))'
+{
+  "nvidia.com/rail0": "1",
+  "nvidia.com/rail1": "1",
+  "nvidia.com/rail2": "1",
+  "nvidia.com/rail3": "1"
+}
+
+$ oc debug node/compute-tray-3 -- chroot /host ovs-vsctl list-br | grep -E "rail|xplane"
+br-rail-rail0
+br-rail-rail1
+br-rail-rail2
+br-rail-rail3
+br-xplane
+~~~
+
+Each rail gets one policy per plane: `nvidia.com/railN` (the p0, "used"
+plane — the one pods attach to) and `nvidia.com/railN-unused` (the p1
+plane). With `numVfs: 1` and `rdmaMode: exclusive`, each node advertises
+exactly one allocatable VF per rail resource.
+
+The rail PFs run at **mtu 9266** on the host (the configured 9216 plus 50
+bytes of Spectrum-X headroom) while the NAD/pod interfaces get the
+configured **9216** — that delta is expected, not a misconfiguration:
+
+~~~bash
+$ oc debug node/compute-tray-3 -- chroot /host cat /sys/class/net/eth_r0_p0/mtu
+9266
+~~~
+
+### GOTCHAS
+
+- **pfNames must list BOTH planes per rail** — `eth_rN_p0` (used) and
+  `eth_rN_p1` (unused). A bare `eth_rN` matches no interface and the
+  generated policies silently select nothing.
+- **mtu: 9216** is NVIDIA's Spectrum-X requirement; the NADs and the VF
+  policies inherit it.
+- The CR must live in **nvidia-network-operator** — the namespace the whole
+  Spectrum-X stack watches (the NADs still land in `networkNamespace:
+  default`).
+- `maxUnavailable` defaults to 1 — config changes roll one node at a time.
+- **Stale `InProgress` after an interrupted node drain** (hit on tray-3,
+  fixed 12/22): if a NodeMaintenance drain is interrupted or the node is
+  uncordoned manually (see the MAX_ACC_OUT_READ entry in
+  [Troubleshooting](#performance-testing-and-troubleshooting)), the node's
+  `SriovNetworkNodeState` can stay wedged in its drain state machine —
+  `current-state: DrainComplete`, `desired-state: Drain_Required` — and the
+  pool reports `InProgress` forever even though every interface is
+  configured and all rail resources are advertised. Check the annotations,
+  then recycle that node's config-daemon pod; the state machine resets and
+  the status goes `Succeeded` within one sync cycle:
+
+  ~~~bash
+  $ oc get sriovnetworknodestate compute-tray-3 -n nvidia-network-operator \
+      -o jsonpath='{.metadata.annotations}{"\n"}'
+  {"sriovnetwork.openshift.io/current-state":"DrainComplete","sriovnetwork.openshift.io/desired-state":"Drain_Required"}
+
+  $ oc get pods -n nvidia-network-operator -o wide | grep sriov-network-config-daemon
+  sriov-network-config-daemon-zlk9c   1/1   Running   0   6d3h   compute-tray-3
+  sriov-network-config-daemon-hxn4k   1/1   Running   0   6d3h   compute-tray-12
+
+  $ oc delete pod -n nvidia-network-operator sriov-network-config-daemon-zlk9c
+  pod "sriov-network-config-daemon-zlk9c" deleted
+  ~~~
+
+- **`GetNetDevNodeGUID(): expected just one RDMA device`** errors for the
+  `03:00.2` PCI addresses in the config-daemon logs are **benign** — PF2 of
+  each ConnectX-8 carries no netdev/RDMA device, and both healthy nodes log
+  it on every sync cycle.
+- **rail2 initializes slowly at boot** — the 0010 NIC takes ~10 min (dmesg
+  shows `roce_r2: Port: 1 Link ACTIVE` around t=595s). Don't panic when
+  rail2 resources are missing in the first minutes after a reboot.
+
 ## Validate Spectrum-X Topology
 
 Once we believe we have all the configurations in place for Spectrum-X on OpenShift and at the Spectrum switch level we should then start with validations.   These validations will include using the rcp-tool validate topology and switch configurations along with an NCCL test run.
@@ -1449,464 +1641,219 @@ rcp-tool validation ping
 
 If all of the rcp-tool validations check out we can move onto performance testing.
 
+## Deploy the workload DaemonSet (nvidiatools-workload)
+
+The test vehicle for validation and performance testing: one privileged pod
+per worker that reserves all four GPUs plus the single workload VF of each
+rail. ServiceAccount, privileged-SCC RoleBinding and DaemonSet are bundled
+in one file:
+
+~~~bash
+$ oc apply -f config/nvidiatools-workload-daemonset.yaml
+serviceaccount/nvidiatools-workload created
+rolebinding.rbac.authorization.k8s.io/nvidiatools-workload-privileged-scc created
+daemonset.apps/nvidiatools-workload created
+~~~
+
+~~~bash
+$ oc get pods -n default -l app=nvidiatools-workload -o wide
+NAME                        READY   STATUS    RESTARTS   AGE   IP           NODE
+nvidiatools-workload-xxxxx  1/1     Running   0          30s   10.131.0.x   compute-tray-3
+nvidiatools-workload-yyyyy  1/1     Running   0          30s   10.130.0.y   compute-tray-12
+~~~
+
+What each pod holds (all of it only exists once the
+[SpectrumXRailPoolConfig](#apply-the-spectrumxrailpoolconfig-rails) is
+applied):
+
+| Resource | Value | Why |
+|---|---|---|
+| `nvidia.com/gpu` | 4 | all four GB300s on the tray |
+| `nvidia.com/rail0..3` | 1 each | the single workload VF per rail (`numVfs: 1`, `rdmaMode: exclusive`) |
+| `/dev/shm` | 16Gi (memory-backed) | NCCL shared-memory transport; counts toward the 32Gi container limit |
+
+- The `k8s.v1.cni.cncf.io/networks` annotation attaches `net_r0..net_r3`
+  from the auto-generated NADs — each VF gets its /31 address from the
+  matching CIDR pool, and its RDMA device moves into the pod as
+  `rdma_railN`.
+- **The image is private** (anonymous pulls return `unauthorized`) — the
+  pods reference `sdambo-pull-secret` in `default` **by exact name**
+  ([Pull secrets](#pull-secrets-quayio-global-cluster-ngc-staging)).
+- `INSTALL_RDMA_TOOLS=true` installs perftest and friends on start; the
+  image also ships `/usr/sbin/rdma_topo` (ACS/fabric verification).
+- The pods' sshd listens on **port 20024** — that is what the NCCL mpirun
+  command uses.
+- Pods restart with a **fresh overlay**: rebuild `all_reduce_perf` in each
+  pod after every restart (next section).
+- Rank pinning: pair application ranks by GPU PCI address with
+  `rdma_railN` — the mapping is documented in the yaml comments.
+
 ## Performance Testing and Troubleshooting
 
-In this section we are going to set up the cluster to run a performance NCCL job.   This job will run in two pods across two worker nodes and use the NVIDIA Tooling image.   We will setup the required privileges, create the workload pod, validate connectivity between the two hosts on the infinband fabric and then run a performance test.
+With the workload pods Running we can validate RDMA connectivity and run an
+NCCL all_reduce across the two trays. Everything in this section was
+validated on cp-7 (GB300 NVL72, 4 GPUs per node, 4 rails).
 
-First let's generate a service account CRD to use in the `default` namespace.
+> **Read this first — the current cross-node limitation:** the fabric does
+> not yet route rail traffic **between** trays. Stage 1 of the fabric fix
+> (per-rail VLANs) is done on the switches, but Stage 2 (per-rail subnet +
+> SVI gateway + export route-map on each leaf) is not applied: pods reach
+> their own /31 rail gateways, while pod-to-pod and raw RDMA across trays
+> is blackholed (cross-tray perftest `ib_write_bw` crawls at ~0.18 MiB/s).
+> Until the fabric team applies Stage 2, run NCCL over socket transport on
+> eth0 (`NCCL_IB_DISABLE=1`, ~3-4 GB/s measured). Everything else — Data
+> Direct registration, peermem, intra-node NVLink, rail attach — is
+> verified healthy. (Reference: `FABRIC-RAIL-ISOLATION.md` in the
+> gb300-nvl72-launchpad repo.)
 
-~~~bash
-$ cat <<EOF > default-serviceaccount.yaml 
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: rdma
-  namespace: default
-EOF
-~~~
+### 1. Rebuild all_reduce_perf in each pod
 
-Next we can create it on our cluster.
-
-~~~bash
-$ oc create -f default-serviceaccount.yaml 
-serviceaccount/rdma created
-~~~
-
-Finally with the service account create we can add privleges to it.
-
-~~~bash
-$ oc -n default adm policy add-scc-to-user privileged -z rdma
-clusterrole.rbac.authorization.k8s.io/system:openshift:scc:privileged added: "rdma"
-~~~
-
-With the service account setup we now need to create a workload pod that contains all the tooling for our testing.  We can generate a custom pod CRD as follows to meet that requirement.
+The 0.3.x nvidia-tools image ships a **broken** `/root/nccl-tests` binary —
+rebuild it once per pod (and again after every pod restart — the overlay is
+fresh):
 
 ~~~bash
-$ cat <<EOF > nvidiatools-dell-h200-3-workload.yaml
-apiVersion: v1
-kind: Pod
-metadata:
-  name: nvidiatools-dell-h200-3-workload
-  namespace: default
-  annotations:
-    k8s.v1.cni.cncf.io/networks: eth-rail0, eth-rail1, eth-rail2, eth-rail3, eth-rail4, eth-rail5, eth-rail6, eth-rail7
-spec:
-  serviceAccountName: rdma
-  nodeSelector:
-    kubernetes.io/hostname: dell-h200-3
-  volumes:
-    - name: shmem
-      emptyDir: {
-          medium: 'Memory',
-          sizeLimit: '16Gi'
-      }
-  containers:
-    - name: nvidiatools-dell-h200-3-workload
-      image: quay.io/redhat_emp1/ecosys-nvidia/nvidia-tools:0.2.2
-      imagePullPolicy: IfNotPresent
-      securityContext:
-        privileged: true
-        capabilities:
-          add: ["IPC_LOCK"]
-      resources:
-        limits:
-          nvidia.com/gpu: 8
-          openshift.io/eth_rail0: "1"
-          openshift.io/eth_rail1: "1"
-          openshift.io/eth_rail2: "1"
-          openshift.io/eth_rail3: "1"
-          openshift.io/eth_rail4: "1"
-          openshift.io/eth_rail5: "1"
-          openshift.io/eth_rail6: "1"
-          openshift.io/eth_rail7: "1"
-        requests:
-          nvidia.com/gpu: 8
-          openshift.io/eth_rail0: "1"
-          openshift.io/eth_rail1: "1"
-          openshift.io/eth_rail2: "1"
-          openshift.io/eth_rail3: "1"
-          openshift.io/eth_rail4: "1"
-          openshift.io/eth_rail5: "1"
-          openshift.io/eth_rail6: "1"
-          openshift.io/eth_rail7: "1"
-      volumeMounts:
-        - mountPath: /dev/shm
-          name: shmem
-EOF
-
-$ cat <<EOF > nvidiatools-dell-h200-2-workload.yaml
-apiVersion: v1
-kind: Pod
-metadata:
-  name: nvidiatools-dell-h200-2-workload
-  namespace: default
-  annotations:
-    k8s.v1.cni.cncf.io/networks: eth-rail0, eth-rail1, eth-rail2, eth-rail3, eth-rail4, eth-rail5, eth-rail6, eth-rail7
-spec:
-  serviceAccountName: rdma
-  nodeSelector:
-    kubernetes.io/hostname: dell-h200-2
-  volumes:
-    - name: shmem
-      emptyDir: {
-          medium: 'Memory',
-          sizeLimit: '16Gi'
-      }
-  containers:
-    - name: nvidiatools-dell-h200-2-workload
-      image: quay.io/redhat_emp1/ecosys-nvidia/nvidia-tools:0.2.2
-      imagePullPolicy: IfNotPresent
-      securityContext:
-        privileged: true
-        capabilities:
-          add: ["IPC_LOCK"]
-      resources:
-        limits:
-          nvidia.com/gpu: 8
-          openshift.io/eth_rail0: "1"
-          openshift.io/eth_rail1: "1"
-          openshift.io/eth_rail2: "1"
-          openshift.io/eth_rail3: "1"
-          openshift.io/eth_rail4: "1"
-          openshift.io/eth_rail5: "1"
-          openshift.io/eth_rail6: "1"
-          openshift.io/eth_rail7: "1"
-        requests:
-          nvidia.com/gpu: 8
-          openshift.io/eth_rail0: "1"
-          openshift.io/eth_rail1: "1"
-          openshift.io/eth_rail2: "1"
-          openshift.io/eth_rail3: "1"
-          openshift.io/eth_rail4: "1"
-          openshift.io/eth_rail5: "1"
-          openshift.io/eth_rail6: "1"
-          openshift.io/eth_rail7: "1"
-      volumeMounts:
-        - mountPath: /dev/shm
-          name: shmem
-EOF
+$ oc rsh -n default <pod-on-tray-3>
+~ $ cd /root/nccl-tests && make -j16 CUDA_HOME=/usr/local/cuda-13.5
+~ $ exit
+$ oc rsh -n default <pod-on-tray-12>
+~ $ cd /root/nccl-tests && make -j16 CUDA_HOME=/usr/local/cuda-13.5
 ~~~
 
-Then we can create the pods on the cluster.
+### 2. Write the hostfile
+
+The pods ssh to each other on port 20024. Build `/root/hostfile` (identical
+in both pods) from the pods' eth0 addresses — `config/create-hostfile.sh`
+does it for you:
 
 ~~~bash
-$ oc create -f nvidiatools-dell-h200-3-workload.yaml
-pod/nvidiatools-dell-h200-3-workload created
-
-$ oc create -f nvidiatools-dell-h200-2-workload.yaml
-pod/nvidiatools-dell-h200-2-workload created
+$ ./config/create-hostfile.sh
+Adding 10.131.0.60 to hostfile
+Adding 10.130.0.90 to hostfile
+Copying hostfile to nvidiatools-workload-xxxxx
+Copying hostfile to nvidiatools-workload-yyyyy
 ~~~
 
-Let's validate the pods is running.
+or write it by hand into each pod's `/root/hostfile`:
+
+~~~text
+10.131.0.60 slots=4
+10.130.0.90 slots=4
+~~~
+
+> Once fabric Stage 2 lands, switch the hostfile to the **rail0** addresses
+> (`172.24.0.0` / `172.24.0.2` — verify per pod with `ip addr`) and drop
+> `NCCL_IB_DISABLE=1` from the mpirun line.
+
+### 3. Run the NCCL all_reduce
+
+Interim (the validated state of this cluster today) — socket transport over
+eth0:
 
 ~~~bash
-$ oc get pods
-NAME                               READY   STATUS    RESTARTS   AGE
-nvidiatools-dell-h200-2-workload   1/1     Running   0          9s
-nvidiatools-dell-h200-3-workload   1/1     Running   0          18s
+mpirun --allow-run-as-root -np 8 -N 4 \
+  --hostfile /root/hostfile --bind-to none \
+  --mca plm_rsh_agent "ssh -p 20024" \
+  --mca btl tcp,self --mca btl_tcp_if_include eth0 --mca oob_tcp_if_include eth0 \
+  -x NCCL_DEBUG=WARN \
+  -x NCCL_SOCKET_IFNAME=eth0 \
+  -x NCCL_IB_DISABLE=1 \
+  -x NCCL_MNNVL_ENABLE=0 \
+  -x NCCL_P2P_NET_CHUNKSIZE=262144 \
+  -x LD_LIBRARY_PATH=/usr/lib64/nccl_spectrum-x_plugin \
+  -x PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib64/openmpi/bin \
+  /root/nccl-tests/build/all_reduce_perf -b 8 -e 64M -f 2 -g 1
 ~~~
 
-Now open two terminals and rsh into each of the pods.  We need to grab the ip addresses to populate the `mpirun` command with the ip addresses of the pods.
+Target state (after fabric Stage 2) — rail transport:
 
 ~~~bash
-$ oc rsh nvidiatools-dell-h200-3-workload
-sh-5.1# source ./.bashrc
-[root@nvidiatools-dell-h200-3-workload ~]#
-
-$ oc rsh nvidiatools-dell-h200-2-workload
-sh-5.1# source ./.bashrc
-[root@nvidiatools-dell-h200-2-workload ~]#
+mpirun --allow-run-as-root -np 8 -N 4 \
+  --hostfile /root/hostfile --bind-to none \
+  --mca plm_rsh_agent "ssh -p 20024" \
+  --mca btl tcp,self --mca btl_tcp_if_include net_r0 --mca oob_tcp_if_include net_r0 \
+  -x NCCL_DEBUG=WARN \
+  -x NCCL_SOCKET_IFNAME=net_r0 \
+  -x NCCL_MNNVL_ENABLE=0 \
+  -x NCCL_IB_HCA=rdma_rail0,rdma_rail1,rdma_rail2,rdma_rail3 \
+  -x NCCL_IB_GID_INDEX=3 \
+  -x NCCL_IB_TC=96 \
+  -x NCCL_P2P_NET_CHUNKSIZE=262144 \
+  -x LD_LIBRARY_PATH=/usr/lib64/nccl_spectrum-x_plugin \
+  -x PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib64/openmpi/bin \
+  /root/nccl-tests/build/all_reduce_perf -b 8 -e 64M -f 2 -g 1
 ~~~
 
-We need to grab the ip addresses to populate the `mpirun` command with the ip addresses of the pods.
+> **Notes (validated on cp-7):**
+> - sshd in the pods listens on **port 20024** — the `plm_rsh_agent`
+>   override is not optional.
+> - `LD_LIBRARY_PATH=/usr/lib64/nccl_spectrum-x_plugin` forces the
+>   Spectrum-X NCCL plugin; beware any stray `/usr/local/lib/libnccl-net.so`
+>   shadowing it.
+> - Per-message sizes above **~8G** hit `REM_ACCESS_ERR` (per-rank buffer
+>   registration limits on this stack) — keep `-e` at or below 8G.
+> - NCCL must log **`GDR 1`** — that confirms nvidia-peermem is loaded
+>   (see [nvidia-peermem/](nvidia-peermem/)).
+> - Data Direct works now that the selective ACS policy is applied
+>   (`rdma_topo check` → `OK=45 FAIL=0` on both trays). If a run still
+>   fails `mlx5dv_reg_dmabuf_mr ... error 524`, check peermem and
+>   `rdma_topo check` first; `-x NCCL_IB_DATA_DIRECT=0` disables the Data
+>   Direct path as a last-resort workaround.
 
-~~~bash
-[root@nvidiatools-dell-h200-2-workload ~]# ip addr show eth0 | grep "inet\b" | awk '{print $2}' | cut -d/ -f1
-10.129.2.27
+### Interpreting the numbers
 
-[root@nvidiatools-dell-h200-3-workload ~]# ip addr show eth0 | grep "inet\b" | awk '{print $2}' | cut -d/ -f1
-10.128.2.44
-~~~
+With the interim socket transport expect **~3-4 GB/s** busbw at large
+message sizes (a single eth0 path through OVN). Numbers far below that
+usually mean a host problem, not the fabric. Check, in order:
 
-Now let's run the following command (update the ip addresses based on the output from previous command) in one of the pods.  The command will use ssh on port 20024 to connect back to both the pod where the command is executed and the other pod on the remote worker.
+1. `oc exec -n default <pod> -- rdma_topo check` → **OK=45 FAIL=0**
+   (ACS topology; `/usr/sbin/rdma_topo` ships in the workload image).
+2. `lsmod | grep nvidia_peermem` on the node — driver DS restarts unload it
+   (see [nvidia-peermem/](nvidia-peermem/)).
+3. `/proc/cmdline` keeps `pci=config_acs=...` as **one quoted word** — if
+   grub truncates at the first `;` the hugepages/iommu args are silently
+   dropped and the node comes up dark
+   ([Selective PCIe ACS policy](#selective-pcie-acs-policy-for-gpudirect-mc-acs-gpudirect)).
+4. `systemctl is-active hugetlb-unlock` and
+   `cat /sys/fs/cgroup/system.slice/hugetlb.2MB.rsvd.max` → `max`
+   ([Set Hugepages and IOMMU off](#set-hugepages-and-iommu-off)).
+5. `grep -i locked /proc/$(pidof ovs-vswitchd)/limits` → unlimited
+   ([Increase memlock Limit for RDMA](#increase-memlock-limit-for-rdma)).
 
-~~~bash
-mpirun --allow-run-as-root \
--H 10.129.2.27:1,10.128.2.44:1 \
--np 2 \
--bind-to none -map-by slot \
--x NCCL_IB_GID_INDEX=3 \
--x NCCL_IB_TC=96 \
--x NCCL_IB_HCA=mlx5_ \
--x NCCL_IB_ADAPTIVE_ROUTING=1 \
--x NCCL_IB_SPLIT_DATA_ON_QPS=0 \
--x NCCL_IBEXT_DISABLE=0 \
--x UCX_IB_GID_INDEX=3 \
--x UCX_TLS=tcp \
--x UCC_CLS=basic \
--x UCC_TLS=ucp,self,sm \
--x UCC_TL_NCCL_TUNE=0 \
--x UCC_TL_UCP_TUNE=allgather:@0 \
--x HYDRA_FULL_ERROR=1 \
--x NCCL_DEBUG=warn \
--x NCCL_IB_QPS_PER_CONNECTION=2 \
--x NCCL_P2P_NET_CHUNKSIZE=524288 \
--x NCCL_MIN_NCHANNELS=32 \
--mca btl tcp,self \
--mca btl_tcp_if_include net1,net2,net3,net4,net5,net6,net7,net8 \
--mca plm_rsh_args "-p 20024" \
-all_reduce_perf --ngpus 8 \
---minbytes 1k --maxbytes 16G --stepfactor 2 \
---stepbytes 1M --op sum --datatype float --root 0 \
---iters 100 --warmup_iters 50 \
---agg_iters 1 --average 1 --parallel_init 0 --check 1 --blocking 0 --cudagraph 0
-~~~
+### Troubleshooting (every entry below was hit and fixed on cp-7)
 
-When the command is run above the following will be displayed on the terminal.  The busbw number is what we are interested in.
+| Symptom | Cause → fix |
+|---|---|
+| NCCL init fails `mlx5dv_reg_dmabuf_mr ... error 524` | nvidia-peermem not loaded, or ACS topology broken → `rdma_topo check`, reload peermem; escape hatch: `NCCL_IB_DATA_DIRECT=0` |
+| `ETHDEV: Cannot allocate ethdev shared data`, xplane `Failed to read topology from OVSDB`, pods stuck `ContainerCreating` after a boot | hugetlb `rsvd.max` reverted to 0 → the [hugetlb-unlock watcher](#set-hugepages-and-iommu-off) |
+| doca attach `Error attaching ... to DPDK / Invalid argument`, `OF port ... state is not up` persists while xplane is healthy | wedged NIC → PCI remove + rescan (proven on tray-3 rail1 & rail2): `oc debug node/<node> -- chroot /host bash -c "echo 1 > /sys/bus/pci/devices/<BDF>/remove; echo 1 > /sys/bus/pci/rescan"` — the nic-configuration-daemon re-applies and the udev renames fire on re-add |
+| Pod attach fails: `multiple rows in Interface table ... identical values (eth_rN_p0_0) for index on column name` | orphaned OVSDB VF-representor rows from failed attaches → on the node: `for n in eth_r0_p0_0 eth_r1_p0_0 eth_r2_p0_0 eth_r3_p0_0; do for b in br-rail-rail0 br-rail-rail1 br-rail-rail2 br-rail-rail3 br-xplane; do sudo ovs-vsctl --if-exists del-port $b $n; done; sudo ovs-vsctl --if-exists destroy Interface $n; done` |
+| Node stuck `SchedulingDisabled`; NCO logs `FirmwareError "MAX_ACC_OUT_READ ... skipping it"` | `MAX_ACC_OUT_READ` is an operator builtin unsupported by FW 40.50.1002 — the NodeMaintenance uncordon step doesn't fire → `oc adm uncordon <node>`. Harmless, recurs. It can also wedge the sriov drain state machine (pool `InProgress` forever) → recycle the node's config-daemon pod ([rail pool gotchas](#apply-the-spectrumxrailpoolconfig-rails)) |
+| Rail resources missing right after a reboot | rail2 (the 0010 NIC) initializes ~10 min after boot, and the GPU driver rebuilds ~5-15 min — wait, then re-verify |
+| `GetNetDevNodeGUID(): expected just one RDMA device` spam in config-daemon logs | benign — PF2 of each CX-8 has no netdev/RDMA device; both healthy nodes log it every cycle |
+| RDMA device names lost after a reboot | `mc-rdma-rename` MC not applied → [Configuring OVS Offload](#configuring-ovs-offload) |
+| xplane crash-loops on SCC after an NNO upgrade/re-apply | the DS `serviceAccountName` got reverted → re-apply `config/xplane-scc.yaml` and the `oc patch` ([rail pool section](#apply-the-spectrumxrailpoolconfig-rails)) |
+| `Pool rail-N not found` when a pod attaches | CIDR pools not in `nvidia-network-operator` → [Configure Spectrum-X CNI](#configure-spectrum-x-cni) |
 
-~~~bash
-[root@nvidiatools-dell-h200-2-workload ~]# mpirun --allow-run-as-root \
--H 10.129.2.27:1,10.128.2.44:1 \
--np 2 \
--bind-to none -map-by slot \
--x NCCL_IB_GID_INDEX=3 \
--x NCCL_IB_TC=96 \
--x NCCL_IB_HCA=mlx5_ \
--x NCCL_IB_ADAPTIVE_ROUTING=1 \
--x NCCL_IB_SPLIT_DATA_ON_QPS=0 \
--x NCCL_IBEXT_DISABLE=0 \
--x UCX_IB_GID_INDEX=3 \
--x UCX_TLS=tcp \
--x UCC_CLS=basic \
--x UCC_TLS=ucp,self,sm \
--x UCC_TL_NCCL_TUNE=0 \
--x UCC_TL_UCP_TUNE=allgather:@0 \
--x HYDRA_FULL_ERROR=1 \
--x NCCL_DEBUG=warn \
--x NCCL_IB_QPS_PER_CONNECTION=2 \
--x NCCL_P2P_NET_CHUNKSIZE=524288 \
--x NCCL_MIN_NCHANNELS=32 \
--mca btl tcp,self \
--mca btl_tcp_if_include net1,net2,net3,net4,net5,net6,net7,net8 \
--mca plm_rsh_args "-p 20024" \
-all_reduce_perf --ngpus 8 \
---minbytes 1k --maxbytes 16G --stepfactor 2 \
---stepbytes 1M --op sum --datatype float --root 0 \
---iters 100 --warmup_iters 50 \
---agg_iters 1 --average 1 --parallel_init 0 --check 1 --blocking 0 --cudagraph 0
-Warning: Permanently added '[10.128.2.44]:20024' (ED25519) to the list of known hosts.
-[1777406131.465474] [nvidiatools-dell-h200-2-workload:10204:0]          parser.c:2305 UCX  WARN  unused environment variable: UCX_IB_GID_INDEX
-[1777406131.465474] [nvidiatools-dell-h200-2-workload:10204:0]          parser.c:2305 UCX  WARN  (set UCX_WARN_UNUSED_ENV_VARS=n to suppress this warning)
-[1777406131.464522] [nvidiatools-dell-h200-3-workload:9750 :0]          parser.c:2305 UCX  WARN  unused environment variable: UCX_IB_GID_INDEX
-[1777406131.464522] [nvidiatools-dell-h200-3-workload:9750 :0]          parser.c:2305 UCX  WARN  (set UCX_WARN_UNUSED_ENV_VARS=n to suppress this warning)
-# nccl-tests version 2.18.3 nccl-headers=23004 nccl-library=23004
-# Collective test starting: all_reduce_perf
-# nThread 1 nGpus 8 minBytes 1024 maxBytes 17179869184 step: 2(factor) warmup iters: 50 iters: 100 agg iters: 1 validation: 1 graph: 0 unalign: 0
-#
-# Using devices
-#  Rank  0 Group  0 Pid  10204 on nvidiatools-dell-h200-2-workload device  0 [0000:1b:00] NVIDIA H200
-#  Rank  1 Group  0 Pid  10204 on nvidiatools-dell-h200-2-workload device  1 [0000:3c:00] NVIDIA H200
-#  Rank  2 Group  0 Pid  10204 on nvidiatools-dell-h200-2-workload device  2 [0000:4b:00] NVIDIA H200
-#  Rank  3 Group  0 Pid  10204 on nvidiatools-dell-h200-2-workload device  3 [0000:5c:00] NVIDIA H200
-#  Rank  4 Group  0 Pid  10204 on nvidiatools-dell-h200-2-workload device  4 [0000:9a:00] NVIDIA H200
-#  Rank  5 Group  0 Pid  10204 on nvidiatools-dell-h200-2-workload device  5 [0000:bb:00] NVIDIA H200
-#  Rank  6 Group  0 Pid  10204 on nvidiatools-dell-h200-2-workload device  6 [0000:cd:00] NVIDIA H200
-#  Rank  7 Group  0 Pid  10204 on nvidiatools-dell-h200-2-workload device  7 [0000:dc:00] NVIDIA H200
-#  Rank  8 Group  0 Pid   9750 on nvidiatools-dell-h200-3-workload device  0 [0000:1b:00] NVIDIA H200
-#  Rank  9 Group  0 Pid   9750 on nvidiatools-dell-h200-3-workload device  1 [0000:3c:00] NVIDIA H200
-#  Rank 10 Group  0 Pid   9750 on nvidiatools-dell-h200-3-workload device  2 [0000:4b:00] NVIDIA H200
-#  Rank 11 Group  0 Pid   9750 on nvidiatools-dell-h200-3-workload device  3 [0000:5c:00] NVIDIA H200
-#  Rank 12 Group  0 Pid   9750 on nvidiatools-dell-h200-3-workload device  4 [0000:9a:00] NVIDIA H200
-#  Rank 13 Group  0 Pid   9750 on nvidiatools-dell-h200-3-workload device  5 [0000:bb:00] NVIDIA H200
-#  Rank 14 Group  0 Pid   9750 on nvidiatools-dell-h200-3-workload device  6 [0000:cd:00] NVIDIA H200
-#  Rank 15 Group  0 Pid   9750 on nvidiatools-dell-h200-3-workload device  7 [0000:dc:00] NVIDIA H200
-NCCL version 2.30.4+cuda13.2
-#
-#                                                              out-of-place                       in-place          
-#       size         count      type   redop    root     time   algbw   busbw  #wrong     time   algbw   busbw  #wrong 
-#        (B)    (elements)                               (us)  (GB/s)  (GB/s)             (us)  (GB/s)  (GB/s)         
-        1024           256     float     sum      -1    45.06    0.02    0.04       0    43.74    0.02    0.04       0
-        2048           512     float     sum      -1    43.84    0.05    0.09       0    43.70    0.05    0.09       0
-        4096          1024     float     sum      -1    43.51    0.09    0.18       0    44.16    0.09    0.17       0
-        8192          2048     float     sum      -1    47.64    0.17    0.32       0    47.41    0.17    0.32       0
-       16384          4096     float     sum      -1    53.65    0.31    0.57       0    53.76    0.30    0.57       0
-       32768          8192     float     sum      -1    64.93    0.50    0.95       0    64.98    0.50    0.95       0
-       65536         16384     float     sum      -1    70.32    0.93    1.75       0    65.48    1.00    1.88       0
-      131072         32768     float     sum      -1    81.24    1.61    3.03       0    83.01    1.58    2.96       0
-      262144         65536     float     sum      -1    63.59    4.12    7.73       0    63.42    4.13    7.75       0
-      524288        131072     float     sum      -1    80.78    6.49   12.17       0    79.93    6.56   12.30       0
-     1048576        262144     float     sum      -1    76.86   13.64   25.58       0    77.16   13.59   25.48       0
-     2097152        524288     float     sum      -1    86.37   24.28   45.53       0    86.03   24.38   45.71       0
-     4194304       1048576     float     sum      -1   106.13   39.52   74.10       0   105.58   39.73   74.48       0
-     8388608       2097152     float     sum      -1   149.76   56.02  105.03       0   149.06   56.28  105.52       0
-    16777216       4194304     float     sum      -1   304.32   55.13  103.37       0   207.61   80.81  151.52       0
-    33554432       8388608     float     sum      -1   276.88  121.19  227.23       0   277.00  121.13  227.13       0
-    67108864      16777216     float     sum      -1   461.01  145.57  272.94       0   460.78  145.64  273.08       0
-   134217728      33554432     float     sum      -1   742.13  180.85  339.10       0   747.72  179.50  336.57       0
-   268435456      67108864     float     sum      -1  1275.21  210.50  394.69       0  1278.78  209.92  393.59       0
-   536870912     134217728     float     sum      -1  2327.12  230.70  432.57       0  2322.37  231.17  433.45       0
-  1073741824     268435456     float     sum      -1  4388.55  244.67  458.75       0  4385.35  244.85  459.09       0
-  2147483648     536870912     float     sum      -1  8497.37  252.72  473.86       0  8501.88  252.59  473.60       0
-  4294967296    1073741824     float     sum      -1  16715.2  256.95  481.78       0  16716.5  256.93  481.74       0
-  8589934592    2147483648     float     sum      -1  33169.3  258.97  485.57       0  33208.0  258.67  485.01       0
- 17179869184    4294967296     float     sum      -1  66326.9  259.02  485.66       0  66345.5  258.95  485.52       0
-# Out of bounds values : 0 OK
-# Avg bus bandwidth    : 178.222 
-#
-# Collective test concluded: all_reduce_perf
-#
-~~~
+### After a node reboot (validated Dec 13, real dual-node reboot)
 
-Here is another test where we ran all test types.
+These recover **automatically**: kernel args + per-NUMA hugepages, doca-init,
+LimitMEMLOCK, NIC firmware, the hugetlb-unlock watcher, peermem
+(`peermem-load.service` waits up to 15 min for the driver), the RDMA
+renames, and the xplane / flowcontroller / nic-configuration daemons.
 
-~~~bash
-# mpirun --allow-run-as-root -H 10.131.0.30:1,10.128.2.20:1 -np 2 -bind-to none -map-by slot -x NCCL_IB_GID_INDEX=3 -x NCCL_IB_TC=96 -x NCCL_IB_HCA=mlx5_ -x NCCL_IB_ADAPTIVE_ROUTING=1 -x NCCL_IB_SPLIT_DATA_ON_QPS=0 -x NCCL_IBEXT_DISABLE=0 -x UCX_IB_GID_INDEX=3 -x UCX_TLS=tcp -x UCC_CLS=basic -x UCC_TLS=ucp,self,sm -x UCC_TL_NCCL_TUNE=0 -x UCC_TL_UCP_TUNE=allgather:@0 -x HYDRA_FULL_ERROR=1 -x NCCL_DEBUG=warn -x NCCL_IB_QPS_PER_CONNECTION=2 -x NCCL_P2P_NET_CHUNKSIZE=524288 -x NCCL_MIN_NCHANNELS=32 -mca btl tcp,self -mca btl_tcp_if_include net1,net2,net3,net4,net5,net6,net7,net8 -mca plm_rsh_args "-p 20024" all_reduce_perf --ngpus 8 --minbytes 10G --maxbytes 48G --stepfactor 2 --stepbytes 1M --op sum --datatype all --root 0 --iters 100 --warmup_iters 50 --agg_iters 1 --average 1 --parallel_init 0 --check 1 --blocking 0 --cudagraph 0
-Warning: Permanently added '[10.128.2.20]:20024' (ED25519) to the list of known hosts.
-[1779464407.212356] [nvidiatools-dell-h200-2-workload:8738 :0]          parser.c:2305 UCX  WARN  unused environment variable: UCX_IB_GID_INDEX
-[1779464407.212356] [nvidiatools-dell-h200-2-workload:8738 :0]          parser.c:2305 UCX  WARN  (set UCX_WARN_UNUSED_ENV_VARS=n to suppress this warning)
-[1779464407.217919] [nvidiatools-dell-h200-3-workload:6474 :0]          parser.c:2305 UCX  WARN  unused environment variable: UCX_IB_GID_INDEX
-[1779464407.217919] [nvidiatools-dell-h200-3-workload:6474 :0]          parser.c:2305 UCX  WARN  (set UCX_WARN_UNUSED_ENV_VARS=n to suppress this warning)
-# nccl-tests version 2.18.3 nccl-headers=23004 nccl-library=23004
-# Collective test starting: all_reduce_perf
-# nThread 1 nGpus 8 minBytes 10737418240 maxBytes 51539607552 step: 2(factor) warmup iters: 50 iters: 100 agg iters: 1 validation: 1 graph: 0 unalign: 0
-#
-# Using devices
-#  Rank  0 Group  0 Pid   8738 on nvidiatools-dell-h200-2-workload device  0 [0000:1b:00] NVIDIA H200
-#  Rank  1 Group  0 Pid   8738 on nvidiatools-dell-h200-2-workload device  1 [0000:3c:00] NVIDIA H200
-#  Rank  2 Group  0 Pid   8738 on nvidiatools-dell-h200-2-workload device  2 [0000:4b:00] NVIDIA H200
-#  Rank  3 Group  0 Pid   8738 on nvidiatools-dell-h200-2-workload device  3 [0000:5c:00] NVIDIA H200
-#  Rank  4 Group  0 Pid   8738 on nvidiatools-dell-h200-2-workload device  4 [0000:9a:00] NVIDIA H200
-#  Rank  5 Group  0 Pid   8738 on nvidiatools-dell-h200-2-workload device  5 [0000:bb:00] NVIDIA H200
-#  Rank  6 Group  0 Pid   8738 on nvidiatools-dell-h200-2-workload device  6 [0000:cd:00] NVIDIA H200
-#  Rank  7 Group  0 Pid   8738 on nvidiatools-dell-h200-2-workload device  7 [0000:dc:00] NVIDIA H200
-#  Rank  8 Group  0 Pid   6474 on nvidiatools-dell-h200-3-workload device  0 [0000:1b:00] NVIDIA H200
-#  Rank  9 Group  0 Pid   6474 on nvidiatools-dell-h200-3-workload device  1 [0000:3c:00] NVIDIA H200
-#  Rank 10 Group  0 Pid   6474 on nvidiatools-dell-h200-3-workload device  2 [0000:4b:00] NVIDIA H200
-#  Rank 11 Group  0 Pid   6474 on nvidiatools-dell-h200-3-workload device  3 [0000:5c:00] NVIDIA H200
-#  Rank 12 Group  0 Pid   6474 on nvidiatools-dell-h200-3-workload device  4 [0000:9a:00] NVIDIA H200
-#  Rank 13 Group  0 Pid   6474 on nvidiatools-dell-h200-3-workload device  5 [0000:bb:00] NVIDIA H200
-#  Rank 14 Group  0 Pid   6474 on nvidiatools-dell-h200-3-workload device  6 [0000:cd:00] NVIDIA H200
-#  Rank 15 Group  0 Pid   6474 on nvidiatools-dell-h200-3-workload device  7 [0000:dc:00] NVIDIA H200
-#
-# Reducing maxBytes to 48247057066 due to memory limitation
-NCCL version 2.30.4+cuda13.2
-#
-#                                                              out-of-place                       in-place          
-#       size         count      type   redop    root     time   algbw   busbw  #wrong     time   algbw   busbw  #wrong 
-#        (B)    (elements)                               (us)  (GB/s)  (GB/s)             (us)  (GB/s)  (GB/s)         
- 10737418240   10737418240      int8     sum      -1  51702.1  207.68  389.40       0  51698.8  207.69  389.42       0
- 21474836480   21474836480      int8     sum      -1   103274  207.94  389.89       0   105387  203.77  382.07       0
- 42949672960   42949672960      int8     sum      -1   206424  208.07  390.12       0   206415  208.07  390.14       0
- 10737418240   10737418240     uint8     sum      -1  51692.2  207.72  389.47       0  51681.4  207.76  389.55       0
- 21474836480   21474836480     uint8     sum      -1   103259  207.97  389.94       0   103261  207.97  389.94       0
- 42949672960   42949672960     uint8     sum      -1   206445  208.04  390.08       0   206450  208.04  390.07       0
- 10737418240    2684354560     int32     sum      -1  44436.1  241.64  453.07       0  44344.7  242.14  454.00       0
- 21474836480    5368709120     int32     sum      -1  88601.0  242.38  454.46       0  88765.7  241.93  453.61       0
- 42949672960   10737418240     int32     sum      -1   176592  243.21  456.03       0   177156  242.44  454.57       0
- 10737418240    2684354560    uint32     sum      -1  44357.5  242.07  453.87       0  44348.2  242.12  453.97       0
- 21474836480    5368709120    uint32     sum      -1  88433.3  242.84  455.32       0  88510.2  242.63  454.92       0
- 42949672960   10737418240    uint32     sum      -1   176908  242.78  455.21       0   177427  242.07  453.88       0
- 10737418240    1342177280     int64     sum      -1  46246.1  232.18  435.34       0  46241.0  232.21  435.39       0
- 21474836480    2684354560     int64     sum      -1  92185.1  232.95  436.79       0  92188.1  232.95  436.77       0
- 42949672960    5368709120     int64     sum      -1   184428  232.88  436.65       0   184241  233.12  437.09       0
- 10737418240    1342177280    uint64     sum      -1  46219.7  232.31  435.59       0  46170.6  232.56  436.05       0
- 21474836480    2684354560    uint64     sum      -1  92258.0  232.77  436.44       0  92272.2  232.73  436.38       0
- 42949672960    5368709120    uint64     sum      -1   184572  232.70  436.31       0   184885  232.30  435.57       0
- 10737418240    5368709120      half     sum      -1  41741.4  257.24  482.32       0  41751.2  257.18  482.21       0
- 21474836480   10737418240      half     sum      -1  83292.3  257.82  483.42       0  83322.2  257.73  483.25       0
- 42949672960   21474836480      half     sum      -1   166562  257.86  483.49       0   166300  258.27  484.25       0
- 10737418240    2684354560     float     sum      -1  41549.0  258.43  484.55       0  41440.0  259.11  485.83       0
- 21474836480    5368709120     float     sum      -1  82622.9  259.91  487.34       0  82725.0  259.59  486.74       0
- 42949672960   10737418240     float     sum      -1   165340  259.77  487.06       0   164958  260.37  488.19       0
- 10737418240    1342177280    double     sum      -1  43419.4  247.30  463.68       0  43379.6  247.52  464.10       0
- 21474836480    2684354560    double     sum      -1  86366.3  248.65  466.22       0  86304.8  248.83  466.55       0
- 42949672960    5368709120    double     sum      -1   172357  249.19  467.23       0   172309  249.26  467.36       0
- 10737418240    5368709120  bfloat16     sum      -1  41790.4  256.93  481.75       0  41731.4  257.30  482.43       0
- 21474836480   10737418240  bfloat16     sum      -1  83301.7  257.80  483.37       0  83303.5  257.79  483.36       0
- 42949672960   21474836480  bfloat16     sum      -1   166329  258.22  484.17       0   166459  258.02  483.79       0
- 10737418240   10737418240    f8e4m3     sum      -1  55722.7  192.69  361.30       0  55771.5  192.53  360.98       0
- 21474836480   21474836480    f8e4m3     sum      -1   111120  193.26  362.36       0   113415  189.35  355.03       0
- 42949672960   42949672960    f8e4m3     sum      -1   223065  192.54  361.02       0   221602  193.81  363.40       0
- 10737418240   10737418240    f8e5m2     sum      -1  55699.2  192.78  361.45       0  55692.9  192.80  361.49       0
- 21474836480   21474836480    f8e5m2     sum      -1   110926  193.60  362.99       0   110920  193.61  363.01       0
- 42949672960   42949672960    f8e5m2     sum      -1   221331  194.05  363.85       0   221569  193.84  363.46       0
-# Out of bounds values : 0 OK
-# Avg bus bandwidth    : 433.477 
-#
-# Collective test concluded: all_reduce_perf
-#
+If xplane crash-loops and pods stick (`Failed to read topology from OVSDB`,
+`OF port ... state is not up`):
 
-~~~
-
-If everything checks out we should have a peek busbw over the actual line rate.  In our cluster the line rate is 400GB/s and from the results above we can see the last few iterations were above ~480G/s.   However if those numbers are lower for example below ~400GB/s then there are a few things we can check to ensure we have our setup configured correctly.
-
-First check that ATS_ENABLED is set to zero which implies disabled.
-
-~~~bash
-[root@nvidiatools-dell-h200-2-workload ~]# mlxconfig -j /tmp/query.json --yes q ATS_ENABLED > /dev/null
-[root@nvidiatools-dell-h200-2-workload ~]# cat /tmp/query.json | jq -r '["DEVICE_TYPE","NAME","DEVICE","ATS_ENABLED"], (.[] | [.device_type, .name, .device, .tlv_configuration.ATS_ENABLED.next_value]) | @tsv' | column -t
-DEVICE_TYPE  NAME                   DEVICE        ATS_ENABLED
-BlueField3   900-9D3D4-00EN-HA0_Ax  0000:cc:00.0  False(0)
-BlueField3   900-9D3B6-00CV-A_Ax    0000:bc:00.0  False(0)
-BlueField3   900-9D3B6-00CV-A_Ax    0000:5f:00.0  False(0)
-BlueField3   900-9D3D4-00EN-HA0_Ax  0000:4d:00.0  False(0)
-BlueField3   900-9D3D4-00EN-HA0_Ax  0000:ba:00.0  False(0)
-BlueField3   900-9D3D4-00EN-HA0_Ax  0000:3a:00.0  False(0)
-BlueField3   900-9D3D4-00EN-HA0_Ax  0000:5d:00.0  False(0)
-BlueField3   900-9D3D4-00EN-HA0_Ax  0000:ca:00.0  False(0)
-BlueField3   900-9D3D4-00EN-HA0_Ax  0000:db:00.0  False(0)
-BlueField3   900-9D3D4-00EN-HA0_Ax  0000:18:00.0  False(0)
-BlueField3   900-9D3D4-00EN-HA0_Ax  0000:1a:00.0  False(0)
-BlueField3   900-9D3D4-00EN-HA0_Ax  0000:9b:00.0  False(0)
-[root@nvidiatools-dell-h200-2-workload ~]#
-~~~
-
-First, check that the interfaces have the MaxReadReq set to 4k:
-
-~~~bash
-[root@nvidiatools-dell-h200-2-workload ~]# lspci -vv -d 15b3:a2dc 2>/dev/null | grep MaxReadReq | sort -u
-			MaxPayload 256 bytes, MaxReadReq 4096 bytes
-[root@nvidiatools-dell-h200-2-workload ~]#
-~~~
-
-Any line where MaxReadReq is different to 4096 requires investigating and correcting that specific device.
-
-Then,.make sure that ACS is disabled. This should have been done on the worker by the machine config created earlier:
-
-~~~bash
-[root@nvidiatools-dell-h200-2-workload ~]# lspci -vv -d 15b3: 2>/dev/null | egrep ACSCtl | sort -u
-		ACSCtl:	SrcValid- TransBlk- ReqRedir- CmpltRedir- UpstreamFwd- EgressCtrl- DirectTrans-
-[root@nvidiatools-dell-h200-2-workload ~]#
-[root@nvidiatools-dell-h200-2-workload ~]# lspci -vv -d 10de: 2>/dev/null | egrep ACSCtl | sort -u
-[root@nvidiatools-dell-h200-2-workload ~]#
-~~~
-
-If any line has values with a `+` symbol next to the word then ACS might be enabled. One way to change this is to disable Virtualization on the BIOS, but this prevents from running virtual machines, as well as sandboxed and confidential containers.
-
-Log into the workers and verify that the disable-acs.service is active, and that it has actually disabled ACS on the required PCIe devices, or otherwise troubleshoot further with the output on journalctl.
-
-~~~bash
-[core@dell-h200-2 ~]$ sudo systemctl status disable-acs.service
-● disable-acs.service - Disable PCIe ACS on NVIDIA GPU / NIC P2P paths (GPUDirect RDMA)
-     Loaded: loaded (/etc/systemd/system/disable-acs.service; enabled; preset: disabled)
-     Active: active (exited) since Tue 2026-09-22 16:46:49 UTC; 16h ago
-       Docs: man:setpci(8)
-   Main PID: 4520 (code=exited, status=0/SUCCESS)
-        CPU: 1.950s
-
-Sep 22 16:46:49 dell-h200-2 disable-acs.sh[7749]: 0000:d9:01.0 (ecap 000d @170) @176 0000
-Sep 22 16:46:49 dell-h200-2 disable-acs.sh[4520]: Disabling ACS on d9:02.0
-Sep 22 16:46:49 dell-h200-2 disable-acs.sh[7751]: 0000:d9:02.0 (ecap 000d @170) @176 0000
-Sep 22 16:46:49 dell-h200-2 disable-acs.sh[4520]: Disabling ACS on db:00.0
-Sep 22 16:46:49 dell-h200-2 disable-acs.sh[7753]: 0000:db:00.0 (ecap 000d @230) @236 0000
-Sep 22 16:46:49 dell-h200-2 disable-acs.sh[4520]: Disabling ACS on db:00.1
-Sep 22 16:46:49 dell-h200-2 disable-acs.sh[7755]: 0000:db:00.1 (ecap 000d @230) @236 0000
-Sep 22 16:46:49 dell-h200-2 disable-acs.sh[4520]: dc:00.0 does not support ACS, skipping
-Sep 22 16:46:49 dell-h200-2 disable-acs.sh[4520]: disable-acs: cleared ACS on 60 device(s), skipped 20 (no ACS cap)
-Sep 22 16:46:49 dell-h200-2 systemd[1]: Finished Disable PCIe ACS on NVIDIA GPU / NIC P2P paths (GPUDirect RDMA).
-[core@dell-h200-2 ~]$
-~~~
-
-After all of this rerun the NCCL job.  If it still does not have performance numbers expected go back and review the entire configuration.
-
-If everything works we should see near line speeds for the data transfer between GPU worker nodes.
+1. Confirm `hugetlb-unlock` is active and `rsvd.max` = `max`.
+2. Recycle the node's daemons: delete that node's sriov-network-config-daemon
+   and xplane-ds pods (`oc scale ds` does not work for DaemonSets — delete
+   the pods).
+3. **Livelock**: a stuck pod's doca-attach retries (~30s cadence) create
+   transient OVS ports that make xplane's topology read fail, and xplane
+   restarting bounces the OpenFlow socket. If not converged in ~10 min,
+   delete the **stuck workload pod** (resets its backoff) AND that tray's
+   xplane pod, so its fresh start lands in a retry gap. It is OK that the
+   other node's pod went Running first.
+4. The fresh pods have a clean overlay: rebuild `all_reduce_perf` per pod
+   and re-write `/root/hostfile`, then run the mpirun from step 3.

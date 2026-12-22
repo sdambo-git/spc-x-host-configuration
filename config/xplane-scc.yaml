@@ -1,0 +1,27 @@
+# xplane-ds pods are privileged + hostNetwork but ran with the default SA
+# -> SCC rejection -> doca pipelines never program. Apply this BEFORE the
+# SpectrumXRailPoolConfig (the CR deploys xplane-ds), then patch the DS:
+#   oc patch ds xplane-ds -n nvidia-network-operator --type merge \
+#     -p '{"spec":{"template":{"spec":{"serviceAccountName":"xplane"}}}}'
+# verify after every NNO/helm reconcile (operator may revert the DS spec):
+#   oc get ds xplane-ds -n nvidia-network-operator \
+#     -o jsonpath='{.spec.template.spec.serviceAccountName}'   # -> xplane
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: xplane
+  namespace: nvidia-network-operator
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: xplane-privileged-scc
+  namespace: nvidia-network-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:privileged
+subjects:
+  - kind: ServiceAccount
+    name: xplane
+    namespace: nvidia-network-operator
