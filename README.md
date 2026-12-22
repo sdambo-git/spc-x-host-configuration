@@ -1179,40 +1179,43 @@ nvidia              16842752  73 nvidia_uvm,nvidia_fs,gdrdrv,nvidia_modeset
 
 If everything looks good we can move onto the next section.
 
-## Configuring LLDPD Daemonset
+## LLDP Daemonset (NOT deployed on cp-7)
 
-In networking infrastructure, LLDP (Link Layer Discovery Protocol) is utilized to automate the discovery and configuration of NVIDIA Spectrum-X fabrics, ensuring optimal performance for large-scale AI and machine learning (ML) workloads
+LLDP (Link Layer Discovery Protocol) is used by Spectrum-X switches for
+topology discovery. However, **cp-7 does not run a host-side lldpd
+DaemonSet** — the fabric has been operating without it:
 
-To run our lldpd container daemonset we will need to provide a service account with privilege access similar to what we do with NMState.   The first step is to create a service account we will simply call lldp.  In this example I am creating it under the nvidia-network-operator namespace.  First craft the custom resource file.
+- No lldpd pods or DaemonSet exist on the cluster
+- The `lldpad` RPM is installed as part of base RHCOS but the daemon
+  is not started
+- No lldp references exist in the Spectrum-X profile, flowcontroller,
+  or xplane configuration
+- The rail networking, fabric, and NCCL all work without it
+
+The switch-side SNAPS controller handles topology discovery on its own.
+If you need host-side LLDP for troubleshooting or fabric validation,
+deploy the DaemonSet below — but it is **not required** for cp-7's
+operation.
+
+> **NOTE**: the image below (`quay.io/redhat_emp1/ecosys-nvidia/lldpd:0.0.5`)
+> is from a private repository — you may need a pull secret or to mirror
+> the image first.
 
 ~~~bash
-$ cat <<EOF > lldp-serviceaccount.yaml
+# Create a service account with privileged access
+cat <<EOF > lldp-serviceaccount.yaml
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: lldp
   namespace: nvidia-network-operator
 EOF
-~~~
+oc create -f lldp-serviceaccount.yaml
 
-Then use the custom resource file to create the service account on the cluster.
+oc -n nvidia-network-operator adm policy add-scc-to-user privileged -z lldp
 
-~~~bash
-$ oc create -f lldp-serviceaccount.yaml 
-serviceaccount/lldp created
-~~~
-
-Once the service account is created we can apply the privileges to it.
-
-~~~bash
-$ oc -n nvidia-network-operator adm policy add-scc-to-user privileged -z lldp
-clusterrole.rbac.authorization.k8s.io/system:openshift:scc:privileged added: "lldp"
-~~~
-
-With our service account created and given the permissision it needs we can now focus on creating our lldpd daemonset.   This daemonset will live in the nvidia-network-operator namespace as well.  Further in this example I am assiging a secondary resource to enable a secondary interface that is connected to the Spectrum-X switch.  That way we can demonsrate the sending and recieving of lldp packets.  Create the below custom resource file and modify as necessary for the environment.
-
-~~~bash
-$ cat <<EOF > lldpd-daemonset.yaml 
+# Deploy the lldpd DaemonSet
+cat <<EOF > lldpd-daemonset.yaml
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -1237,28 +1240,8 @@ spec:
           securityContext:
             privileged: true
 EOF
+oc create -f lldpd-daemonset.yaml
 ~~~
-
-Once we have created the daemonset custom resource file we can create it on the cluster.
-
-~~~bash
-$ oc create -f lldpd-daemonset.yaml 
-daemonset.apps/lldpd-container created
-~~~
-
-We can validate it is running by looking at the pods in the nvidia-network-operator namespace.
-
-~~~bash
-$ oc get pods -n nvidia-network-operator -l app=lldpd -o wide
-NAME                    READY   STATUS    RESTARTS   AGE   IP             NODE              NOMINATED NODE   READINESS GATES
-lldpd-container-2tbjw   1/1     Running   0          62s   10.6.135.235   nvd-srv-45-vm-6   <none>           <none>
-lldpd-container-4lkms   1/1     Running   0          62s   10.14.202.17   dell-h200-3       <none>           <none>
-lldpd-container-d7wm5   1/1     Running   0          62s   10.6.135.237   nvd-srv-45-vm-5   <none>           <none>
-lldpd-container-s4c56   1/1     Running   0          62s   10.14.202.16   dell-h200-2       <none>           <none>
-lldpd-container-zqnvf   1/1     Running   0          62s   10.6.135.218   nvd-srv-45-vm-4   <none>           <none>
-~~~
-
-If evertything looks okay we can move onto the next section.
 
 ## Configuring OVS Offload
 
