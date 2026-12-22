@@ -950,10 +950,10 @@ spec:
   rdmaDevicePrefix: "roce_r%rail_id%"
   netDevicePrefix: "eth_r%rail_id%_p%plane_id%"
   railPciAddresses:
-    - ["0000:03:00.0" , "0000:03:00.1"]     # rail0
-    - ["0002:03:00.0" , "0002:03:00.1"]     # rail1
-    - ["0010:03:00.0" , "0010:03:00.1"]     # rail2
-    - ["0012:03:00.0" , "0012:03:00.1"]     # rail3
+    - ["0000:03:00.0"]     # rail0 PF0 — the operator derives PF1 (03:00.1) itself
+    - ["0002:03:00.0"]     # rail1 PF0
+    - ["0010:03:00.0"]     # rail2 PF0
+    - ["0012:03:00.0"]     # rail3 PF0
 ~~~
 
 With `pfsPerNic: 2` and `netDevicePrefix: eth_r%rail_id%_p%plane_id%`, the
@@ -967,6 +967,13 @@ interfaces on both workers are renamed to:
 
   RDMA (first PF only): roce_r0, roce_r1, roce_r2, roce_r3
 ~~~
+
+> **`railPciAddresses` format** (per NVIDIA guidance): a list of lists — each
+> entry is one **rail**, in rail order, holding the **PF0 address only**. The
+> operator names both PFs (planes) of a listed card itself via `pfsPerNic: 2`.
+> One template covers all workers (identical tray topology on GB300 NVL72) —
+> Spectrum-X needs the same names on every worker because the rail pool
+> selects PFs by these names.
 
 > **ORDERING (learned the hard way):**
 > 1. NFD labels present (`config/node-feature-discovery.yaml` applied)

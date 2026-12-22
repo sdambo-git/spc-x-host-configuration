@@ -18,6 +18,14 @@
 #   boot-time script), applied in the OVS Offload section.
 # - Verify PCI addresses per tray before applying (rails are 0000:03,
 #   0002:03, 0010:03, 0012:03 on this cluster's GB300 NVL72 trays).
+#
+# railPciAddresses format (per NVIDIA guidance, Utsav Kopargaonkar):
+#   A list of lists. Each entry is ONE RAIL, in rail order, and holds
+#   the PF0 address of the card cabled to that rail. List ONLY PF0 —
+#   the operator names both PFs (planes) of a listed card itself via
+#   pfsPerNic. One template covers all workers (identical tray topology
+#   on GB300 NVL72) — Spectrum-X needs the same names on every worker
+#   because the rail pool selects PFs by these names.
 apiVersion: configuration.net.nvidia.com/v1alpha1
 kind: NicInterfaceNameTemplate
 metadata:
@@ -30,7 +38,7 @@ spec:
   rdmaDevicePrefix: "roce_r%rail_id%"
   netDevicePrefix: "eth_r%rail_id%_p%plane_id%"
   railPciAddresses:
-    - ["0000:03:00.0" , "0000:03:00.1"]     # rail0
-    - ["0002:03:00.0" , "0002:03:00.1"]     # rail1
-    - ["0010:03:00.0" , "0010:03:00.1"]     # rail2
-    - ["0012:03:00.0" , "0012:03:00.1"]     # rail3
+    - ["0000:03:00.0"]     # rail0 PF0 — the operator derives PF1 (03:00.1) itself
+    - ["0002:03:00.0"]     # rail1 PF0
+    - ["0010:03:00.0"]     # rail2 PF0
+    - ["0012:03:00.0"]     # rail3 PF0
