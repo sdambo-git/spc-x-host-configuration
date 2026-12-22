@@ -908,7 +908,7 @@ NAME                                                       READY   STATUS    RES
 maintenance-operator-controller-manager-xxxxx               1/1     Running   0          31d
 ~~~
 
-### Known behavior on cp-7
+### Known behavior on the cluster
 
 The maintenance operator processes the NIC-Configuration operator's
 maintenance cycles (cordon → drain → re-apply → uncordon). Two things
