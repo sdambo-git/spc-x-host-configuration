@@ -24,8 +24,8 @@
   - [Configuring RDMA and Networking Namespace](#configuring-rdma-and-networking-namespace)
   - [Configure Spectrum-X CNI](#configure-spectrum-x-cni)
   - [Apply the SpectrumXRailPoolConfig (rails)](#apply-the-spectrumxrailpoolconfig-rails)
-  - [Validate Spectrum-X Topology](#validate-spectrum-x-topology)
   - [Deploy the workload DaemonSet (nvidiatools-workload)](#deploy-the-workload-daemonset-nvidiatools-workload)
+  - [Validate Spectrum-X Topology](#validate-spectrum-x-topology)
   - [Performance Testing and Troubleshooting](#performance-testing-and-troubleshooting)
 
 
@@ -34,6 +34,24 @@
 The host environment for this document was a 3 node cluster where the control plane was SNO and the two worker nodes were GB300 running OpenShift 4.22 .The NFD, SR-IOV, NVIDIA Network operator (The SRIOV and NVIDIA network operator installed are NVIDIA's ones because sriov searches the nvida NNO), NVIDIA Maintenance and NVIDIA GPU operators were all installed but need to be configured.
 
 <img src="spx_multi.png" style="width: 1000px;" border=0/>
+
+### Before you start: cp-7-specific values to adapt
+
+This runbook is the as-built record of cp-7. Reusing it on new hardware
+means adapting every value below (each is also flagged in its own section):
+
+| Value | Where it appears | How to adapt |
+|---|---|---|
+| Node names `compute-tray-3` / `compute-tray-12`, SNO `control-plane-7` | CIDR pool `staticAllocations`, workload DS affinity, NFD/GPU operator subscription `config`, examples | your node names |
+| Rail PF PCI addresses (`0000:03`, `0002:03`, `0010:03`, `0012:03`, both `.0`/`.1` planes) | `NicInterfaceNameTemplate.railPciAddresses`, `NicConfigurationTemplate.nicSelector.pciAddresses` | verify per tray with `lspci -d 15b3:` — do not reuse blindly |
+| ACS BDFs (`0008`/`0009`/`0018`/`0019` root ports + DSPs) | `config/mc-acs-gpudirect.yaml` | regenerate on your trays: `rdma_topo write-grub-acs -n` from a workload pod |
+| Bastion `172.16.0.1` (eth1) + port 8000 (`fw-http.service`) | firmware source URL, NFS PV, peermem distribution | your bastion address |
+| Rail CIDRs `172.24.{0,64,128,192}.0/24` (/31 per node) | `config/cidrpools.yaml` | your rail subnets |
+| Kernel `6.12.0-265.31.el10nv.aarch64+64k` | hugepages MC, DTK build, `peermem-load-host.sh` (hard-checks it) | whatever your Phase 0 image produces |
+| Pinned versions: OCP 4.22.16, GPU driver `620.70.10`, GPU operator `v26.7.3`, NNO/SR-IOV `26.7.1`, NIC FW `40.50.1002`, gds `2.29.4` | Phase 0, subscriptions, ClusterPolicy, firmware | verify a mutually compatible set with NVIDIA |
+| Images `quay.io/sdambo/rhcos-gb300-el10nv`, `quay.io/sdambo/driver-toolkit-gb300` (+ digests) | Phase 0 build/push, DTK ImageStream pin | your registry and digests |
+| `sdambo-pull-secret` (quay.io robot account) | Pull secrets section, workload DS | your robot account |
+| The `ra2.3` Spectrum-X profile configmap | Spectrum-X Ethernet Profile | obtain the current profile from NVIDIA |
 
 ## Build the custom node image and Driver Toolkit (Phase 0)
 
@@ -539,7 +557,32 @@ This will cause the worker nodes to reboot in a rolling fashion, which can be mo
 
 ## Configuring NFD Operator
 
-The Node Feature Discovery (NFD) operator manages the detection of hardware features and configuration in an OpenShift Container Platform cluster by labeling the nodes with hardware-specific information. NFD labels the host with node-specific attributes, such as PCI cards, kernel, operating system version, and so on.
+The Node Feature Discovery (NFD) operator manages the detection of hardware features and configuration in an OpenShift Container Platform cluster by labeling the nodes with hardware-specific information. NFD labels the host with node-specific attributes, such as PCI cards, kernel, operating system version, and so on. Everything downstream keys off its labels — the NicClusterPolicy node affinity uses `feature.node.kubernetes.io/pci-15b3.present` and the NicConfigurationTemplate nodeSelector uses `feature.node.kubernetes.io/network-sriov.capable`.
+
+### Install via OLM (redhat-operators catalog)
+
+~~~bash
+$ oc apply -f config/nfd-operator-olm.yaml
+namespace/openshift-nfd created
+operatorgroup.operators.coreos.com/spectrum-x-operators created
+subscription.operators.coreos.com/nfd created
+~~~
+
+> `installPlanApproval: Manual` requires you to approve the install plan
+> before the operator deploys:
+>
+> ~~~bash
+> $ oc get installplan -n openshift-nfd
+> NAME            CSV                        APPROVAL   APPROVED
+> install-xxxxx   nfd.4.21.0-202611041433    Manual     false
+> $ oc patch installplan install-xxxxx -n openshift-nfd --type merge -p '{"spec":{"approved":true}}'
+> ~~~
+>
+> The `config` stanza pins the operator pod to the SNO control plane —
+> adapt `kubernetes.io/hostname` for a different cluster (see
+> [Environment](#environment)). The nfd-**worker** pods are unaffected:
+> they target the arm64 trays via the instance's `workerNodeSelector`
+> below.
 
 We need to create the NodeFeatureDiscovery instance custom resource. The settings below match the live instance on cp-7:
 
@@ -1189,8 +1232,39 @@ $ oc get nicdevices -n nvidia-network-operator -o custom-columns='NAME:.metadata
 
 ## Configuring NVIDIA GPU Operator
 
-The NVIDIA GPU Operator is installed but we need to create the GPU ClusterPolicy
-custom resource. The file is in `config/gpu-cluster-policy-26.7.3.yaml` — it
+The NVIDIA GPU Operator manages the whole GPU stack — it compiles the driver
+on the trays via the custom Driver Toolkit and runs the toolkit, DCGM,
+device-plugin and node-status daemons. Install it via OLM first, then create
+the GPU ClusterPolicy custom resource.
+
+### Install via OLM (certified-operators catalog)
+
+~~~bash
+$ oc apply -f config/gpu-operator-olm.yaml
+namespace/nvidia-gpu-operator created
+operatorgroup.operators.coreos.com/nvidia-gpu-operator-group created
+subscription.operators.coreos.com/gpu-operator-certified created
+~~~
+
+> `installPlanApproval: Manual` requires you to approve the install plan
+> before the operator deploys:
+>
+> ~~~bash
+> $ oc get installplan -n nvidia-gpu-operator
+> NAME            CSV                              APPROVAL   APPROVED
+> install-xxxxx   gpu-operator-certified.v26.7.3   Manual     false
+> $ oc patch installplan install-xxxxx -n nvidia-gpu-operator --type merge -p '{"spec":{"approved":true}}'
+> ~~~
+>
+> **Version alignment**: CSV `v26.7.3` matches
+> `config/gpu-cluster-policy-26.7.3.yaml` and the DTK ImageStream tag
+> pinned in the next step. The `config` stanza pins the operator pod to the
+> SNO control plane — adapt `kubernetes.io/hostname` for a different
+> cluster (see [Environment](#environment)).
+
+### Create the ClusterPolicy
+
+The file is in `config/gpu-cluster-policy-26.7.3.yaml` — it
 matches the live cluster exactly:
 
 ~~~bash
@@ -1666,36 +1740,6 @@ $ oc debug node/compute-tray-3 -- chroot /host cat /sys/class/net/eth_r0_p0/mtu
   shows `roce_r2: Port: 1 Link ACTIVE` around t=595s). Don't panic when
   rail2 resources are missing in the first minutes after a reboot.
 
-## Validate Spectrum-X Topology
-
-Once we believe we have all the configurations in place for Spectrum-X on OpenShift and at the Spectrum switch level we should then start with validations.   These validations will include using the rcp-tool validate topology and switch configurations along with an NCCL test run.
-
-To do the topology validation we can run the following rcp-tool command.   
-
-~~~bash
-rcp-tool topology validate
-~~~
-
-To validate the Spectrum switch configuration we can run the following rcp-tool command.
-
-~~~bash
-rcp-tool validation switch-config
-~~~
-
-To validate the OpenShift host side configuration we should run the following rcp-tool command.
-
-~~~bash
-rcp-tool validation host-config
-~~~ 
-
-To initiate ping checks in the topology we can use the following rcp-tool command.
-
-~~~bash
-rcp-tool validation ping
-~~~
-
-If all of the rcp-tool validations check out we can move onto performance testing.
-
 ## Deploy the workload DaemonSet (nvidiatools-workload)
 
 The test vehicle for validation and performance testing: one privileged pod
@@ -1713,8 +1757,8 @@ daemonset.apps/nvidiatools-workload created
 ~~~bash
 $ oc get pods -n default -l app=nvidiatools-workload -o wide
 NAME                        READY   STATUS    RESTARTS   AGE   IP           NODE
-nvidiatools-workload-xxxxx  1/1     Running   0          30s   10.131.0.x   compute-tray-3
-nvidiatools-workload-yyyyy  1/1     Running   0          30s   10.130.0.y   compute-tray-12
+nvidiatools-workload-xxxxx  1/1     Running   0          30s   10.130.0.x   compute-tray-3
+nvidiatools-workload-yyyyy  1/1     Running   0          30s   10.131.0.y   compute-tray-12
 ~~~
 
 What each pod holds (all of it only exists once the
@@ -1742,6 +1786,102 @@ applied):
   pod after every restart (next section).
 - Rank pinning: pair application ranks by GPU PCI address with
   `rdma_railN` — the mapping is documented in the yaml comments.
+
+## Validate Spectrum-X Topology
+
+Once all the configuration is in place — host side and switch side —
+validate before running any workload. The workload pods from the previous
+section are the vantage point. (An earlier version of this section
+referenced NVIDIA's `rcp-tool`; that tool is not part of this stack — it
+exists neither on the bastion nor inside the workload image — so every
+command below is the cp-7-validated equivalent.)
+
+### 1. The rail pool converged on every node
+
+~~~bash
+$ oc get spectrumxrailpoolconfig rails -n nvidia-network-operator \
+    -o jsonpath='{range .status.nodeStates[*]}{.name}{"  "}{.state}{"\n"}{end}'
+compute-tray-3    Succeeded
+compute-tray-12   Succeeded
+
+$ oc get sriovnetworknodestates -n nvidia-network-operator \
+    -o custom-columns='NODE:.metadata.name,SYNC:.status.syncStatus'
+NODE              SYNC
+compute-tray-12   Succeeded
+compute-tray-3    Succeeded
+~~~
+
+> If a node stays `InProgress` while everything looks configured and all
+> rail resources are advertised, it is the wedged drain state machine — see
+> the gotcha in [Apply the SpectrumXRailPoolConfig (rails)](#apply-the-spectrumxrailpoolconfig-rails).
+
+### 2. The ACS / GPUDirect topology is healthy
+
+`rdma_topo` ships in the workload image at `/usr/sbin/rdma_topo` — run it
+from each pod and expect **45 OK / 0 FAIL**:
+
+~~~bash
+$ oc exec -n default <workload-pod> -- /usr/sbin/rdma_topo check | grep -c '^OK'
+45
+$ oc exec -n default <workload-pod> -- /usr/sbin/rdma_topo check | grep -c '^FAIL'
+0
+~~~
+
+The final lines confirm what matters for GPUDirect — each CX8 Data-Direct
+DMA function shares an IOMMU group with its GPU:
+
+~~~text
+OK   Kernel iommu_group for DMA 0008:03:00.0 and GPU 0008:06:00.0 are both 37
+OK   Kernel iommu_group for DMA 0019:03:00.0 and GPU 0019:06:00.0 are both 62
+OK   Kernel iommu_group for DMA 0018:03:00.0 and GPU 0018:06:00.0 are both 63
+~~~
+
+### 3. Each pod holds all four rails with its /31 addresses
+
+~~~bash
+$ oc exec -n default <pod-on-tray-3> -- ip -br addr show | grep net_r
+net_r0   UP   172.24.0.0/31 ...
+net_r1   UP   172.24.64.0/31 ...
+net_r2   UP   172.24.128.0/31 ...
+net_r3   UP   172.24.192.0/31 ...
+
+$ oc exec -n default <pod-on-tray-12> -- ip -br addr show | grep net_r
+net_r0   UP   172.24.0.2/31 ...
+net_r1   UP   172.24.64.2/31 ...
+net_r2   UP   172.24.128.2/31 ...
+net_r3   UP   172.24.192.2/31 ...
+~~~
+
+And the RDMA devices moved into the pod under their rail names (the NAD's
+`rdmaDeviceName` at work):
+
+~~~bash
+$ oc exec -n default <pod> -- rdma link show
+net_r0 link rdma_rail0/1
+net_r1 link rdma_rail1/1
+net_r2 link rdma_rail2/1
+net_r3 link rdma_rail3/1
+~~~
+
+### 4. Every rail reaches its own /31 gateway (the switch SVI)
+
+~~~bash
+$ oc exec -n default <pod-on-tray-3> -- ping -I net_r0 -c2 -W2 172.24.0.1
+2 packets transmitted, 2 received, 0% packet loss, time 1015ms
+~~~
+
+Repeat for the other rails: tray-3's gateways are `172.24.64.1`,
+`172.24.128.1`, `172.24.192.1`; tray-12's are the `.3` of each /31 pair
+(`172.24.0.3`, `172.24.64.3`, ...). All four rails on both pods must answer.
+
+> Cross-tray rail traffic is expected to fail until fabric Stage 2 is
+> applied (see the note in
+> [Performance Testing](#performance-testing-and-troubleshooting)) — a pod
+> reaching its own gateways on all four rails is the validated green state.
+
+With 45/0 on `rdma_topo`, all four rails attached and all gateways
+reachable, move on to
+[Performance Testing](#performance-testing-and-troubleshooting).
 
 ## Performance Testing and Troubleshooting
 
@@ -1792,13 +1932,13 @@ Copying hostfile to nvidiatools-workload-yyyyy
 or write it by hand into each pod's `/root/hostfile`:
 
 ~~~text
-10.131.0.60 slots=4
-10.130.0.90 slots=4
+10.131.0.60 slots=4     # compute-tray-12 (eth0)
+10.130.0.90 slots=4     # compute-tray-3  (eth0)
 ~~~
 
 > Once fabric Stage 2 lands, switch the hostfile to the **rail0** addresses
-> (`172.24.0.0` / `172.24.0.2` — verify per pod with `ip addr`) and drop
-> `NCCL_IB_DISABLE=1` from the mpirun line.
+> (`172.24.0.2` on tray-12, `172.24.0.0` on tray-3 — verify per pod with
+> `ip addr`) and drop `NCCL_IB_DISABLE=1` from the mpirun line.
 
 ### 3. Run the NCCL all_reduce
 
