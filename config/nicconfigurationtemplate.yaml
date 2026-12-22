@@ -18,7 +18,8 @@
 #   - the "ra2.3" configmap must exist — spectrumXOptimized.version
 #     references it by name.
 #
-# resetToDefault: false is the API default (present on the live CR).
+# resetToDefault: false and template.force: false are API defaults
+# (present on the live CR, kept here for byte-identity on oc get -o yaml diffs).
 apiVersion: configuration.net.nvidia.com/v1alpha1
 kind: NicConfigurationTemplate
 metadata:
@@ -38,9 +39,11 @@ spec:
       - "0010:03:00.1"
       - "0012:03:00.0"
       - "0012:03:00.1"
+  resetToDefault: false
   template:
     numVfs: 1
     linkType: Ethernet
+    force: false
     spectrumXOptimized:
       enabled: true
       version: "ra2.3"
