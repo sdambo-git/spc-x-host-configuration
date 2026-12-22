@@ -22,7 +22,6 @@
   - [Configuring NVIDIA Maintenance Operator](#configuring-nvidia-maintenance-operator)
   - [Configuring Nic Firmware](#configuring-nic-firmware)
   - [Configuring NVIDIA GPU Operator](#configuring-nvidia-gpu-operator)
-  - [Configuring LLDPD Daemonset](#configuring-lldpd-daemonset)
   - [Configuring OVS Offload](#configuring-ovs-offload)
   - [Configuring RDMA and Networking Namespace](#configuring-rdma-and-networking-namespace)
   - [Configure Physical Rail Interface Attributes](#configure-physical-rail-interface-attributes)
@@ -1178,70 +1177,6 @@ nvidia              16842752  73 nvidia_uvm,nvidia_fs,gdrdrv,nvidia_modeset
 >   CUDA test workload (it would fail without the NCCL env overrides).
 
 If everything looks good we can move onto the next section.
-
-## LLDP Daemonset (NOT deployed on cp-7)
-
-LLDP (Link Layer Discovery Protocol) is used by Spectrum-X switches for
-topology discovery. However, **cp-7 does not run a host-side lldpd
-DaemonSet** — the fabric has been operating without it:
-
-- No lldpd pods or DaemonSet exist on the cluster
-- The `lldpad` RPM is installed as part of base RHCOS but the daemon
-  is not started
-- No lldp references exist in the Spectrum-X profile, flowcontroller,
-  or xplane configuration
-- The rail networking, fabric, and NCCL all work without it
-
-The switch-side SNAPS controller handles topology discovery on its own.
-If you need host-side LLDP for troubleshooting or fabric validation,
-deploy the DaemonSet below — but it is **not required** for cp-7's
-operation.
-
-> **NOTE**: the image below (`quay.io/redhat_emp1/ecosys-nvidia/lldpd:0.0.5`)
-> is from a private repository — you may need a pull secret or to mirror
-> the image first.
-
-~~~bash
-# Create a service account with privileged access
-cat <<EOF > lldp-serviceaccount.yaml
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: lldp
-  namespace: nvidia-network-operator
-EOF
-oc create -f lldp-serviceaccount.yaml
-
-oc -n nvidia-network-operator adm policy add-scc-to-user privileged -z lldp
-
-# Deploy the lldpd DaemonSet
-cat <<EOF > lldpd-daemonset.yaml
-apiVersion: apps/v1
-kind: DaemonSet
-metadata:
-  name: lldpd-container
-  namespace: nvidia-network-operator
-  labels:
-    app: lldpd
-spec:
-  selector:
-    matchLabels:
-      app: lldpd
-  template:
-    metadata:
-      labels:
-        app: lldpd
-    spec:
-      serviceAccountName: lldp
-      hostNetwork: true
-      containers:
-        - name: lldpd-container
-          image: quay.io/redhat_emp1/ecosys-nvidia/lldpd:0.0.5
-          securityContext:
-            privileged: true
-EOF
-oc create -f lldpd-daemonset.yaml
-~~~
 
 ## Configuring OVS Offload
 
