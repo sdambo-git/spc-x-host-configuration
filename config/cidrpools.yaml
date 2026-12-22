@@ -1,0 +1,91 @@
+# ==============================================================================
+# Rail 0 CIDRPool (172.16.0.0/18) - GB300 2-Tier
+# ==============================================================================
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: CIDRPool
+metadata:
+  name: rail-0
+  namespace: nvidia-network-operator
+spec:
+  cidr: 172.24.0.0/24
+  gatewayIndex: 1
+  perNodeNetworkPrefix: 31
+  routes:
+    - dst: 172.24.0.0/18     # Within-rail route (2-Tier)
+    - dst: 172.24.0.0/16     # Cross-rail route (GB300 2-Tier)
+  staticAllocations:
+    - nodeName: compute-tray-3
+      prefix: 172.24.0.0/31
+      gateway: 172.24.0.1
+    - nodeName: compute-tray-12
+      prefix: 172.24.0.2/31
+      gateway: 172.24.0.3
+---
+# ==============================================================================
+# Rail 1 CIDRPool (172.16.64.0/18) - GB300 2-Tier
+# ==============================================================================
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: CIDRPool
+metadata:
+  name: rail-1
+  namespace: nvidia-network-operator
+spec:
+  cidr: 172.24.64.0/24
+  gatewayIndex: 1
+  perNodeNetworkPrefix: 31
+  routes:
+    - dst: 172.24.64.0/18
+    - dst: 172.24.0.0/16
+  staticAllocations:
+    - nodeName: compute-tray-3
+      prefix: 172.24.64.0/31
+      gateway: 172.24.64.1
+    - nodeName: compute-tray-12
+      prefix: 172.24.64.2/31
+      gateway: 172.24.64.3
+---
+# ==============================================================================
+# Rail 2 CIDRPool (172.16.128.0/18) - GB300 2-Tier
+# ==============================================================================
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: CIDRPool
+metadata:
+  name: rail-2
+  namespace: nvidia-network-operator
+spec:
+  cidr: 172.24.128.0/24
+  gatewayIndex: 1
+  perNodeNetworkPrefix: 31
+  routes:
+    - dst: 172.24.128.0/18
+    - dst: 172.24.0.0/16
+  staticAllocations:
+    - nodeName: compute-tray-3 
+      prefix: 172.24.128.0/31
+      gateway: 172.24.128.1
+    - nodeName: compute-tray-12
+      prefix: 172.24.128.2/31
+      gateway: 172.24.128.3
+---
+# ==============================================================================
+# Rail 3 CIDRPool (172.16.192.0/18) - GB300 2-Tier
+# ==============================================================================
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: CIDRPool
+metadata:
+  name: rail-3
+  namespace: nvidia-network-operator
+spec:
+  cidr: 172.24.192.0/24
+  gatewayIndex: 1
+  perNodeNetworkPrefix: 31
+  routes:
+    - dst: 172.24.192.0/18
+    - dst: 172.24.0.0/16
+  staticAllocations:
+    - nodeName: compute-tray-3
+      prefix: 172.24.192.0/31
+      gateway: 172.24.192.1
+    - nodeName: compute-tray-12
+      prefix: 172.24.192.2/31
+      gateway: 172.24.192.3
