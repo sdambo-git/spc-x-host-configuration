@@ -811,17 +811,25 @@ nic-cluster-policy   ready
 
 ## Configuring NVIDIA Maintenance Operator
 
-NVIDIA Maintenance Operator provides Kubernetes API(Custom Resource Definition) to allow node maintenance operators in K8s cluster in a coordinated manner. It performs some common operations to prepare a node for maintenance such as cordoning the node as well as draining it.  Users/Consumers can request to perform maintenance on a node by creating NodeMaintenance custom resource. The operator will then reconcile NodeMaintenance custom resources with the following flow:
+NVIDIA Maintenance Operator provides Kubernetes API (Custom Resource Definition) to allow node maintenance in a Kubernetes cluster in a coordinated manner. It performs operations to prepare a node for maintenance such as cordoning the node and draining it. The Nic-Configuration Operator creates `NodeMaintenance` CRs when it needs to re-apply NIC configuration; the maintenance operator then reconciles them with the following flow:
 
-* Scheduling of NodeMaintenance to be processed by the operator, taking into account constraints such as the maximal allowed parallel operations.
-* Node preparation for maintenance such as cordon and draining of the node
-* Mark NodeMaintenance as Ready (via condition)
-* Cleanup on deletion of NodeMaintenance such as node uncordon
+* Scheduling of NodeMaintenance, constrained by `maxParallelOperations` and `maxUnavailable`
+* Node preparation: cordon + drain
+* Mark NodeMaintenance as Ready
+* Cleanup on deletion: uncordon
 
-To start the installation we need to generate the following namespace, operatorgroup and subscription file.
+### Install via OLM (certified-operators catalog)
+
+The subscription file is in `config/nmo-subscription.yaml`:
 
 ~~~bash
-$ cat <<EOF > node-maintenance-operator.yaml
+$ oc apply -f config/nmo-subscription.yaml
+namespace/nvidia-maintenance-operator created
+operatorgroup.operators.coreos.com/spectrum-x-operators created
+subscription.operators.coreos.com/nvidia-maintenance-operator created
+~~~
+
+~~~yaml
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -830,7 +838,7 @@ metadata:
 apiVersion: operators.coreos.com/v1
 kind: OperatorGroup
 metadata:
-  name: nvidia-maintenance-operator
+  name: spectrum-x-operators
   namespace: nvidia-maintenance-operator
 spec:
   targetNamespaces:
@@ -842,21 +850,35 @@ metadata:
   name: nvidia-maintenance-operator
   namespace: nvidia-maintenance-operator
 spec:
-  channel: v0.2
-  installPlanApproval: Automatic
+  channel: v26.7
+  installPlanApproval: Manual
   name: nvidia-maintenance-operator
   source: certified-operators
   sourceNamespace: openshift-marketplace
-  startingCSV: nvidia-maintenance-operator.v0.2.3
-EOF
+  startingCSV: nvidia-maintenance-operator.v26.7.1
 ~~~
 
-We can then create this on the cluster to start the operator.
+> **Version alignment**: `v26.7.1` matches the NNO helm chart (26.7.1). The
+> `installPlanApproval: Manual` requires you to approve the install plan
+> before the operator deploys:
+>
+> ~~~bash
+> $ oc get installplan -n nvidia-maintenance-operator
+> NAME            CSV                                    APPROVAL   APPROVED
+> install-xxxxx   nvidia-maintenance-operator.v26.7.1   Manual     false
+> $ oc patch installplan install-xxxxx -n nvidia-maintenance-operator --type merge -p '{"spec":{"approved":true}}'
+> ~~~
 
-Now we need to configure the `MaintenanceOperatorConfig` custom resource file.  In this file we can specify the log level, the number of parallel operations (ie how many nodes to take offline at once) and the time the node is kept in maintenance (a number in seconds that provides enough time for the maintenance work to happen before the operator will remove the node maintenance policy).  In our example we are just going to allow one maintenance operation at a time and that operation has 300 seconds to finish before the node is returned to schedulable.
+### Configure the MaintenanceOperatorConfig
+
+The config file is in `config/nmo-config.yaml`:
 
 ~~~bash
-$ cat <<EOF > maintenance-operator-config.yaml
+$ oc apply -f config/nmo-config.yaml
+maintenanceoperatorconfig.maintenance.nvidia.com/default created
+~~~
+
+~~~yaml
 apiVersion: maintenance.nvidia.com/v1alpha1
 kind: MaintenanceOperatorConfig
 metadata:
@@ -865,46 +887,41 @@ metadata:
 spec:
   logLevel: info
   maxParallelOperations: 1
-  maxNodeMaintenanceTimeSeconds: 300
-EOF
+  maxNodeMaintenanceTimeSeconds: 3600
+  maxUnavailable: 1
 ~~~
 
-Now let's create the `MaintenanceOperatorConfig` on the cluster.
+> **Live values on cp-7**: `maxNodeMaintenanceTimeSeconds: 3600` (1 hour —
+> ample for NIC firmware re-applies that take several minutes per NIC).
+> `maxParallelOperations: 1` and `maxUnavailable: 1` ensure only one node
+> enters maintenance at a time.
+
+### Verify
 
 ~~~bash
-$ oc create -f maintenance-operator-config.yaml
-maintenanceoperatorconfig.maintenance.nvidia.com/default created
-~~~
-
-The `MaintenanceOperatorConfig` does not spin up any additional pods but we can check that it is there by running the following command.
-
-~~~bash
-$ oc get MaintenanceOperatorConfig -n nvidia-maintenance-operator -o yaml
-apiVersion: v1
-items:
-- apiVersion: maintenance.nvidia.com/v1alpha1
-  kind: MaintenanceOperatorConfig
-  metadata:
-    creationTimestamp: "2025-10-30T15:41:01Z"
-    generation: 1
-    name: default
-    namespace: nvidia-maintenance-operator
-    resourceVersion: "2664798"
-    uid: 51d80b8b-eda3-4665-be1b-81f6fca9a64d
-  spec:
-    logLevel: info
-    maxNodeMaintenanceTimeSeconds: 300
-    maxParallelOperations: 1
-kind: List
-metadata:
-  resourceVersion: ""
+$ oc get csv -n nvidia-maintenance-operator
+NAME                                  DISPLAY                       VERSION   PHASE
+nvidia-maintenance-operator.v26.7.1   NVIDIA Maintenance Operator   26.7.1    Succeeded
 
 $ oc get pods -n nvidia-maintenance-operator
-NAME                                                      READY   STATUS    RESTARTS   AGE
-maintenance-operator-controller-manager-995859f88-vq262   1/1     Running   0          18h
+NAME                                                       READY   STATUS    RESTARTS   AGE
+maintenance-operator-controller-manager-xxxxx               1/1     Running   0          31d
 ~~~
 
-If everything looks good we can move onto the next section.
+### Known behavior on cp-7
+
+The maintenance operator processes the NIC-Configuration operator's
+maintenance cycles (cordon → drain → re-apply → uncordon). Two things
+we've observed:
+
+1. **The uncordon step sometimes doesn't fire** — the NodeMaintenance CR
+   reaches `Ready` but the node stays `SchedulingDisabled`. Fix:
+   `oc adm uncordon <node>`.
+2. **The `MAX_ACC_OUT_READ` firmware error** (an operator builtin parameter
+   unsupported by FW 40.50.1002) triggers maintenance cycles periodically.
+   This is benign — the parameter is skipped and the rest of the config
+   applies. The node returns to schedulable after the cycle completes (or
+   after the manual uncordon above).
 
 ## NIC Interface Name Template
 
