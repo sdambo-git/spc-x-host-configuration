@@ -414,6 +414,48 @@ NAME    DATA   AGE
 ra2.3   1      36m
 ~~~
 
+### Apply the host-side profile (NicConfigurationTemplate)
+
+The configmap above is the **switch-side** profile. The host-side half is
+the `NicConfigurationTemplate` CR — **manually applied** (the operator does
+not generate it; the live CR carries no ownerReferences) — which makes the
+nic-configuration-daemon stamp the ra2.3 Spectrum-X config onto the rail
+NICs: `spectrumXOptimized` (ra2.3, `hwplb`, 2 planes),
+`pciPerformanceOptimized` (`maxReadRequest: 4096`), `numVfs: 1` and
+`linkType: Ethernet` on all 8 rail PFs (`nicType: 1023` = ConnectX-8, both
+planes per rail):
+
+~~~bash
+$ oc apply -f config/nicconfigurationtemplate.yaml
+nicconfigurationtemplate.configuration.net.nvidia.com/spectrum-x-configuration created
+~~~
+
+**Prerequisites:**
+
+- ConnectX-8 firmware at **40.50.1002** ([Configuring Nic Firmware](#configuring-nic-firmware))
+  — on older firmware the NCO logs *"nv config parameter does not work
+  properly on this version of FW"* and `FirmwareConfigMatch` stays `False`.
+- the `ra2.3` configmap exists (above) — the template's
+  `spectrumXOptimized.version: "ra2.3"` references it by name.
+
+Verify — the template tracks one NicDevice per rail PF per tray, and every
+device reports the firmware config match:
+
+~~~bash
+$ oc get nicconfigurationtemplate spectrum-x-configuration \
+    -n nvidia-network-operator -o jsonpath='{.status.nicDevices[*]}' | tr ' ' '\n' | wc -l
+8
+
+$ oc get nicdevices -n nvidia-network-operator -o custom-columns='NAME:.metadata.name,FW:.status.firmwareVersion,MATCH:.status.conditions[?(@.type=="FirmwareConfigMatch")].status'
+NAME                              FW           MATCH
+compute-tray-12-1023-0000-03-00   40.50.1002   True
+compute-tray-12-1023-0002-03-00   40.50.1002   True
+compute-tray-12-1023-0010-03-00   40.50.1002   True
+compute-tray-12-1023-0012-03-00   40.50.1002   True
+compute-tray-3-1023-0000-03-00    40.50.1002   True
+...
+~~~
+
 ## Selective PCIe ACS policy for GPUDirect (mc-acs-gpudirect)
 
 ACS (Access Control Services) controls PCIe peer-to-peer. Getting it **wrong**
@@ -449,6 +491,19 @@ trays, but always verify):
 
 ~~~bash
 $ oc exec -n default <workload-pod> -- rdma_topo write-grub-acs -n
+~~~
+
+The output generated on cp-7's own trays — byte-identical on both, and to
+the launchpad reference, which is why the staged MC needs no edits — is
+preserved in `config/acs-policy-generated.txt`.
+
+To verify from a **node** (the host image has no `rdma_topo`), use the
+bundled script — it checks the cmdline args, the ACS control registers
+(`setpci`), and that the CX8 Data-Direct DMA functions share IOMMU groups
+with the GPUs:
+
+~~~bash
+$ oc debug node/compute-tray-3 -- chroot /host bash -s < config/acs-verify.sh
 ~~~
 
 > ⚠️ **Do not use the old blunt disable-acs script** (writing ACS control
@@ -1209,10 +1264,10 @@ nvidia              16842752  73 nvidia_uvm,nvidia_fs,gdrdrv,nvidia_modeset
 
 > **GOTCHAS (learned on cp-7):**
 > - nvidia-peermem is built and loaded by the scripts in
->   [nvidia-peermem/](nvidia-peermem/) (the driver container never builds it
+>   [config/nvidia-peermem/](config/nvidia-peermem/) (the driver container never builds it
 >   here — no MOFED `peer_mem.h` on the host; mlx5 is the el10nv in-tree
 >   backport). Driver DS restarts **unload it** — re-run
->   `nvidia-peermem/peermem-load.sh <node>` after any driver pod recreation;
+>   `config/nvidia-peermem/peermem-load.sh <node>` after any driver pod recreation;
 >   the enabled `peermem-load.service` on each node handles reboots (waits
 >   up to 15 min for the driver, then loads).
 > - Driver version changes require **rebuilding peermem** (the module links
@@ -1793,7 +1848,7 @@ mpirun --allow-run-as-root -np 8 -N 4 \
 > - Per-message sizes above **~8G** hit `REM_ACCESS_ERR` (per-rank buffer
 >   registration limits on this stack) — keep `-e` at or below 8G.
 > - NCCL must log **`GDR 1`** — that confirms nvidia-peermem is loaded
->   (see [nvidia-peermem/](nvidia-peermem/)).
+>   (see [config/nvidia-peermem/](config/nvidia-peermem/)).
 > - Data Direct works now that the selective ACS policy is applied
 >   (`rdma_topo check` → `OK=45 FAIL=0` on both trays). If a run still
 >   fails `mlx5dv_reg_dmabuf_mr ... error 524`, check peermem and
@@ -1809,7 +1864,7 @@ usually mean a host problem, not the fabric. Check, in order:
 1. `oc exec -n default <pod> -- rdma_topo check` → **OK=45 FAIL=0**
    (ACS topology; `/usr/sbin/rdma_topo` ships in the workload image).
 2. `lsmod | grep nvidia_peermem` on the node — driver DS restarts unload it
-   (see [nvidia-peermem/](nvidia-peermem/)).
+   (see [config/nvidia-peermem/](config/nvidia-peermem/)).
 3. `/proc/cmdline` keeps `pci=config_acs=...` as **one quoted word** — if
    grub truncates at the first `;` the hugepages/iommu args are silently
    dropped and the node comes up dark

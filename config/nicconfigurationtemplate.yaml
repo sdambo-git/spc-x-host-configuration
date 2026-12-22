@@ -1,0 +1,52 @@
+# NicConfigurationTemplate — the HOST-SIDE half of the Spectrum-X ra2.3
+# profile (the configmap in config/ra2.3-spectrumx-profile/ is the
+# switch-side half). Verified against the live CR on 2026-12-22.
+#
+# MANUALLY APPLIED — the operator does NOT generate this CR (no
+# ownerReferences/labels on the live object): without it the
+# nic-configuration-daemon never stamps the ra2.3 config onto the NICs.
+#
+# What it does: applies spectrumXOptimized (ra2.3, hwplb, 2 planes),
+# pciPerformanceOptimized (maxReadRequest 4096), numVfs 1 and linkType
+# Ethernet to all 8 rail PFs (nicType 1023 = ConnectX-8, both planes per
+# rail). status.nicDevices then tracks one NicDevice per PF per node.
+#
+# Prerequisites:
+#   - ConnectX-8 firmware 40.50.1002 (config/nicfirmware.yaml) — on older
+#     FW the NCO logs "nv config parameter does not work properly on this
+#     version of FW" and FirmwareConfigMatch stays False.
+#   - the "ra2.3" configmap must exist — spectrumXOptimized.version
+#     references it by name.
+#
+# resetToDefault: false is the API default (present on the live CR).
+apiVersion: configuration.net.nvidia.com/v1alpha1
+kind: NicConfigurationTemplate
+metadata:
+  name: spectrum-x-configuration
+  namespace: nvidia-network-operator
+spec:
+  nodeSelector:
+    feature.node.kubernetes.io/network-sriov.capable: "true"
+  nicSelector:
+    nicType: "1023"
+    pciAddresses:
+      - "0000:03:00.0"
+      - "0000:03:00.1"
+      - "0002:03:00.0"
+      - "0002:03:00.1"
+      - "0010:03:00.0"
+      - "0010:03:00.1"
+      - "0012:03:00.0"
+      - "0012:03:00.1"
+  template:
+    numVfs: 1
+    linkType: Ethernet
+    spectrumXOptimized:
+      enabled: true
+      version: "ra2.3"
+      multiplaneMode: "hwplb"
+      numberOfPlanes: 2
+      overlay: "none"
+    pciPerformanceOptimized:
+      enabled: true
+      maxReadRequest: 4096

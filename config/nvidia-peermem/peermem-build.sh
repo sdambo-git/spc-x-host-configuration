@@ -68,4 +68,4 @@ sudo -n chmod 755 /home/nfs-share/nic-fw-storage/fmodload
 ls -la /tmp/nvidia-peermem.ko
 curl -sI http://172.16.0.1:8000/nvidia-peermem.ko | head -1
 curl -sI http://172.16.0.1:8000/fmodload | head -1
-echo "DONE - now run: nvidia-peermem/peermem-load.sh <node> for each worker"
+echo "DONE - now run: ./peermem-load.sh <node> for each worker"
