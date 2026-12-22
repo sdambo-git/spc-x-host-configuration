@@ -1048,7 +1048,8 @@ spec:
 
 1. **Firmware binary** in `/home/nfs-share/nic-fw-storage/` on the bastion
 2. **fw-http.service** running on the bastion — a systemd unit serving the
-   NFS share on port 8000, bound to `172.16.0.1`:
+   NFS share on port 8000, bound to `172.16.0.1` (the bastion's **eth1**
+   secondary interface, the one the workers reach for firmware downloads):
    ```bash
    sudo tee /etc/systemd/system/fw-http.service <<'EOF'
    [Unit]
@@ -1061,6 +1062,15 @@ spec:
    WantedBy=multi-user.target
    EOF
    sudo systemctl enable --now fw-http.service
+   ```
+   Verify the interface exists and the server is reachable from a worker:
+   ```bash
+   $ ip -o addr show | grep 172.16.0.1
+   3: eth1    inet 172.16.0.1/23 brd 172.16.1.255 scope global eth1
+
+   $ oc debug node/compute-tray-3 -- chroot /host curl -sI --max-time 5 \
+       http://172.16.0.1:8000/ | head -1
+   HTTP/1.0 200 OK
    ```
 3. **`nic-fw-storage-pvc` bound** (see `config/nfs-pv-pvc.yaml`) — the NCO
    mounts it at `/nic-firmware` to cache the downloaded firmware
