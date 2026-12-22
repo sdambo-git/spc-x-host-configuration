@@ -610,46 +610,6 @@ sriov-device-plugin-xxxxx                 1/1     Running   0          5m
 
 If everything looks good we can move onto the next section of the document.
 
-## Configuring NMState Operator
-
-There will be a need to configure network interfaces on the nodes that were not configured at initial cluster creation time and the NMState operator is designed for those use cases. The first step is to create a custom resource file that contains the namespace, operator group and subscription.
-
-A nmstate instance is required so we will create a custom resource file for that.
-
-~~~bash
-$ cat <<EOF > nmstate-instance.yaml 
-apiVersion: nmstate.io/v1
-kind: NMState
-metadata:
-  name: nmstate
-EOF
-~~~
-
-Then we will create the instance on the cluster.
-
-~~~bash
-$ oc create -f nmstate-instance.yaml
-nmstate.nmstate.io/nmstate created
-~~~
-
-Finally we will validate the instance is running.
-
-~~~bash
-$ oc get pods -n openshift-nmstate
-NAME                                      READY   STATUS    RESTARTS   AGE
-nmstate-console-plugin-856fbff988-f8bpb   0/1     Running   0          10s
-nmstate-handler-2vw4j                     0/1     Running   0          11s
-nmstate-handler-5rr4b                     1/1     Running   0          11s
-nmstate-handler-5xtbx                     1/1     Running   0          11s
-nmstate-handler-8wnx9                     1/1     Running   0          11s
-nmstate-handler-fb9hz                     1/1     Running   0          11s
-nmstate-metrics-6d46df498c-mnr5t          1/2     Running   0          11s
-nmstate-operator-d7769b64b-s8sg6          1/1     Running   0          73m
-nmstate-webhook-684cbf4bc8-dkmk6          0/1     Running   0          11s
-~~~
-
-We will configure NNCP policies at a later point in this document.
-
 ## Configuring NVIDIA Network Operator
 
 The NVIDIA Network Operator is installed as a helm release (not OLM) from the
