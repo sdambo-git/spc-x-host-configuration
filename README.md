@@ -998,161 +998,89 @@ interfaces on both workers are renamed to:
 
 ## Configuring Nic Firmware
 
-NVIDIA NIC Configuration Operator provides Kubernetes API(Custom Resource Definition) to allow FW configuration on Nvidia NICs in a coordinated manner. It deploys, based on settings in the NicClusterPolicy, a configuration daemon on each of the desired nodes to configure Nvidia NICs there. NVIDIA NIC Configuration Operator uses the Maintenance Operator to prepare a node for maintenance before the actual configuration.
+NVIDIA NIC Configuration Operator provides Kubernetes API (Custom Resource
+Definition) to allow FW configuration on NVIDIA NICs in a coordinated manner.
+It deploys, based on settings in the NicClusterPolicy, a configuration daemon
+on each of the desired nodes. The NCO uses the Maintenance Operator to prepare
+a node before flashing (cordon → drain → flash → reboot → uncordon).
 
-We need to define the following NicFirmwareSource file.  This tells the operator where to get the firmware. for RA2.1 you don't need to specify the doca spcx CC. It's built into the nic daemon image
+Two CRs are needed — a **source** (where to get the firmware) and a
+**template** (which devices to update with it). Both are in
+`config/nicfirmware.yaml`:
 
 ~~~bash
-$ cat <<EOF > fwsource.yaml
+$ oc apply -f config/nicfirmware.yaml
+nicfirmwaresource.configuration.net.nvidia.com/gb300-connectx8-40-50-1002 created
+nicfirmwaretemplate.configuration.net.nvidia.com/gb300-connectx8-fw created
+~~~
+
+~~~yaml
+# NicFirmwareSource: where to get the firmware
 apiVersion: configuration.net.nvidia.com/v1alpha1
 kind: NicFirmwareSource
 metadata:
-  name: spc-x-doca-pcc
+  name: gb300-connectx8-40-50-1002
   namespace: nvidia-network-operator
 spec:
-  bfbUrlSource: https://content.mellanox.com/BlueField/FW-Bundle/bf-fwbundle-3.3.0-202_26.01-prod.bfb 
-EOF
-~~~
-
-We can then create the resource on the cluster.
-
-~~~bash
-$ oc create -f fwsource.yaml 
-nicfirmwaresource.configuration.net.nvidia.com/spc-x-doca-pcc created
-~~~
-
-In the logs of the Nic Configuration Operator pod we can confirm the download is working by seeing the following.
-
-~~~bash
-$ oc logs -f -n nvidia-network-operator nic-configuration-operator-687fc9cc6-cwb77
-2026-05-21T23:09:03.518133057Z	LEVEL(-2)	controller/nicfirmwaresource_controller.go:51	reconciling NicFirmwareSource object	{"name": "spc-x-doca-pcc"}
-2026-05-21T23:09:03.518184621Z	LEVEL(-2)	firmware/provisioning.go:86	FirmwareProvisioner.IsFWStorageAvailable()
-2026-05-21T23:09:03.52714696Z	INFO	firmware/provisioning.go:538	File already present, skipping download	{"cacheDir": "/nic-firmware/spc-x-doca-pcc/bfb", "url": "https://content.mellanox.com/BlueField/FW-Bundle/bf-fwbundle-3.3.0-202_26.01-prod.bfb", "file": "bf-fwbundle-3.3.0-202_26.01-prod.bfb"}
-2026-05-21T23:09:03.527579916Z	LEVEL(-2)	firmware/utils.go:265	FirmwareUtils.GetFWVersionsFromBFB()	{"bfbPath": "/nic-firmware/spc-x-doca-pcc/bfb/bf-fwbundle-3.3.0-202_26.01-prod.bfb"}
-2026-05-21T23:09:03.527603393Z	LEVEL(-2)	firmware/utils.go:269	Extracting info-v0 file from BFB	{"bfbPath": "/nic-firmware/spc-x-doca-pcc/bfb/bf-fwbundle-3.3.0-202_26.01-prod.bfb"}
-2026-05-21T23:09:03.628919936Z	LEVEL(-2)	firmware/utils.go:294	Extracting versions from info-v0 file	{"bfbPath": "/nic-firmware/spc-x-doca-pcc/bfb/bf-fwbundle-3.3.0-202_26.01-prod.bfb"}
-2026-05-21T23:09:03.636804715Z	LEVEL(-2)	firmware/utils.go:305	GetFWVersionsFromBFB(): Version is empty or not found, skipping	{"name": "BF4_NIC_FW"}
-2026-05-21T23:09:03.636856373Z	INFO	controller/nicfirmwaresource_controller.go:229	BFB file successfully processed	{"cacheName": "spc-x-doca-pcc", "filename": ""}
-~~~
-
-The NicFirmwareTemplate file will instruct the Nic Configuration Operator on what network cards it should update and with what firmware source defined.
-
-~~~bash
-$ cat <<EOF > fwtemplate.yaml 
+  binUrlSources:
+    - http://172.16.0.1:8000/fw-ConnectX8-rel-40_50_1002-900-9X86E-00CX-ST0_Ax-UEFI-14.43.10-FlexBoot-3.9.101.signed.bin.zip
+---
+# NicFirmwareTemplate: WHICH devices to update (the missing link)
 apiVersion: configuration.net.nvidia.com/v1alpha1
 kind: NicFirmwareTemplate
 metadata:
-  name: spectrum-x-configuration
+  name: gb300-connectx8-fw
   namespace: nvidia-network-operator
 spec:
-  nodeSelector:
-    node-role.kubernetes.io/worker: ""
   nicSelector:
-    nicType: "a2dc" # BlueField-3 SuperNIC Type
-    pciAddresses:
-    - "0000:18:00.0" 
-    - "0000:1a:00.0" 
-    - "0000:3a:00.0" 
-    - "0000:4d:00.0" 
-    - "0000:5d:00.0" 
-    - "0000:9b:00.0"
-    - "0000:ba:00.0"
-    - "0000:ca:00.0"
-    - "0000:cc:00.0"
-    - "0000:db:00.0"
+    nicType: "1023"             # ConnectX-8 SuperNIC for GB300
   template:
-    nicFirmwareSourceRef: spc-x-doca-pcc
+    nicFirmwareSourceRef: gb300-connectx8-40-50-1002
     updatePolicy: Update
-EOF
 ~~~
 
-We can then create the resource on the cluster.
+> **The NicFirmwareTemplate is the MISSING LINK.** Without it the NicDevices
+> keep an empty firmware spec and the NCO only reports: *"Device firmware
+> spec is empty, cannot update firmware"* — nothing ever flashes. The
+> template links all `nicType: "1023"` (ConnectX-8) devices to the source.
+
+### Prerequisites (before applying)
+
+1. **Firmware binary** in `/home/nfs-share/nic-fw-storage/` on the bastion
+2. **fw-http.service** running on the bastion — a systemd unit serving the
+   NFS share on port 8000, bound to `172.16.0.1`:
+   ```bash
+   sudo tee /etc/systemd/system/fw-http.service <<'EOF'
+   [Unit]
+   Description=ConnectX-8 firmware HTTP source for the NCO
+   After=network.target
+   [Service]
+   ExecStart=/usr/bin/python3 -m http.server 8000 --directory /home/nfs-share/nic-fw-storage --bind 172.16.0.1
+   Restart=always
+   [Install]
+   WantedBy=multi-user.target
+   EOF
+   sudo systemctl enable --now fw-http.service
+   ```
+3. **`nic-fw-storage-pvc` bound** (see `config/nfs-pv-pvc.yaml`) — the NCO
+   mounts it at `/nic-firmware` to cache the downloaded firmware
+
+> **GOTCHA**: the fw-http docroot must be `chown 65532:0` (not `root:root`)
+> or the NicFirmwareSource provisioning fails with permission errors:
+> ```
+> sudo chown -R 65532:0 /home/nfs-share/nic-fw-storage
+> ```
+
+### Verify
 
 ~~~bash
-$ oc create -f fwtemplate.yaml
-nicfirmwaretemplate.configuration.net.nvidia.com/spectrum-x-configuration created
+$ oc get nicfirmwaresource gb300-connectx8-40-50-1002 -n nvidia-network-operator
+# status.state must be: Success (firmware extracted into the PVC)
+
+$ oc get nicdevices -n nvidia-network-operator -o custom-columns='NAME:.metadata.name,FW:.status.firmwareVersion,MATCH:.status.conditions[?(@.type=="FirmwareConfigMatch")].status'
+# FW moves to 40.50.1002 and MATCH to True as the NCO flashes
+# (one node at a time, via a Maintenance Operator cycle)
 ~~~
-
-Let's tail the logs again of the `nic-configuration-operator` pod again.
-
-~~~bash
-$ oc logs -f -n nvidia-network-operator nic-configuration-operator-687fc9cc6-cwb77
-2026-01-07T07:57:45.554318301Z	LEVEL(-2)	controller/nicfirmwaretemplate_controller.go:61	Listed templates	{"templates": [{"kind":"NicFirmwareTemplate","apiVersion":"configuration.net.nvidia.com/v1alpha1","metadata":{"name":"spectrum-x-configuration","namespace":"nvidia-network-operator","uid":"92c6f791-4551-4b99-92ef-1a8d70d6b245","resourceVersion":"72316629","generation":1,"creationTimestamp":"2025-12-31T10:07:08Z","labels":{"machineconfiguration.openshift.io/role":"worker"},"managedFields":[{"manager":"kubectl-create","operation":"Update","apiVersion":"configuration.net.nvidia.com/v1alpha1","time":"2025-12-31T10:07:08Z","fieldsType":"FieldsV1","fieldsV1":{"f:metadata":{"f:labels":{".":{},"f:machineconfiguration.openshift.io/role":{}}},"f:spec":{".":{},"f:nicSelector":{".":{},"f:nicType":{},"f:pciAddresses":{}},"f:nodeSelector":{},"f:template":{".":{},"f:nicFirmwareSourceRef":{},"f:updatePolicy":{}}}}},{"manager":"manager","operation":"Update","apiVersion":"configuration.net.nvidia.com/v1alpha1","time":"2025-12-31T10:07:09Z","fieldsType":"FieldsV1","fieldsV1":{"f:status":{".":{},"f:nicDevices":{}}},"subresource":"status"}]},"spec":{"nicSelector":{"nicType":"a2dc","pciAddresses":["0000:18:00.0","0000:1a:00.0","0000:3a:00.0","0000:4d:00.0","0000:5d:00.0","0000:9b:00.0","0000:ba:00.0","0000:ca:00.0","0000:cc:00.0","0000:db:00.0"]},"template":{"nicFirmwareSourceRef":"spc-x-doca-pcc","updatePolicy":"Update"}},"status":{"nicDevices":["dell-h200-3-a2dc-vn0kk4nrfcbnv48b63k3","dell-h200-3-a2dc-vn0kk4nrfcbnv48b63fv","dell-h200-3-a2dc-vn0kk4nrfcbnv48b63bk","dell-h200-3-a2dc-vn0kk4nrfcbnv48u600r","dell-h200-2-a2dc-vn0kk4nrfcbnv48b63ch","dell-h200-2-a2dc-vn0kk4nrfcbnv48b63fz","dell-h200-3-a2dc-vn0kk4nrfcbnv48b63ek","dell-h200-2-a2dc-vn0kk4nrfcbnv495604l","dell-h200-2-a2dc-vn0kk4nrfcbnv495600m","dell-h200-2-a2dc-vn0kk4nrfcbnv495603b","dell-h200-2-a2dc-vn0kk4nrfcbnv48b63jr","dell-h200-2-a2dc-vn0kk4nrfcbnv48b63jt","dell-h200-3-a2dc-vn0kk4nrfcbnv48b63jw","dell-h200-3-a2dc-vn0kk4nrfcbnv48b63j5","dell-h200-3-a2dc-vn0kk4nrfcbnv48b63dz","dell-h200-3-a2dc-vn0kk4nrfcbnv48b63ka","dell-h200-3-a2dc-vn0kk4nrfcbnv48b63es","dell-h200-2-a2dc-vn0kk4nrfcbnv495600o","dell-h200-2-a2dc-vn0kk4nrfcbnv48b637k","dell-h200-2-a2dc-vn0kk4nrfcbnv48b63f3"]}}]}
-2026-01-07T07:57:45.554427606Z	LEVEL(-2)	controller/template_matcher.go:51	Listed devices	{"count": 24}
-2026-01-07T07:57:45.554584216Z	LEVEL(-2)	controller/template_matcher.go:59	Listed nodes	{"count": 5}
-2026-01-07T07:57:45.554611976Z	LEVEL(-2)	controller/nicfirmwaretemplate_controller.go:104	Applying template spectrum-x-configuration to device dell-h200-2-a2dc-vn0kk4nrfcbnv495604l
-2026-01-07T07:57:45.55462141Z	LEVEL(-2)	controller/nicfirmwaretemplate_controller.go:104	Applying template spectrum-x-configuration to device dell-h200-3-a2dc-vn0kk4nrfcbnv48b63ek
-2026-01-07T07:57:45.554629304Z	LEVEL(-2)	controller/nicfirmwaretemplate_controller.go:104	Applying template spectrum-x-configuration to device dell-h200-3-a2dc-vn0kk4nrfcbnv48b63j5
-2026-01-07T07:57:45.554635832Z	LEVEL(-2)	controller/nicfirmwaretemplate_controller.go:104	Applying template spectrum-x-configuration to device dell-h200-3-a2dc-vn0kk4nrfcbnv48b63jw
-2026-01-07T07:57:45.55464101Z	LEVEL(-2)	controller/nicfirmwaretemplate_controller.go:104	Applying template spectrum-x-configuration to device dell-h200-3-a2dc-vn0kk4nrfcbnv48u600r
-2026-01-07T07:57:45.554645877Z	LEVEL(-2)	controller/nicfirmwaretemplate_controller.go:104	Applying template spectrum-x-configuration to device dell-h200-2-a2dc-vn0kk4nrfcbnv48b63ch
-2026-01-07T07:57:45.554650203Z	LEVEL(-2)	controller/nicfirmwaretemplate_controller.go:104	Applying template spectrum-x-configuration to device dell-h200-2-a2dc-vn0kk4nrfcbnv48b63fz
-~~~
-
-The NicConfigurationTemplate file will instruct the Nic Configuration Operator how to configure the network cards for Spectrum-X.
-
-~~~bash
-$ cat <<EOF > configtemplate.yaml 
-apiVersion: configuration.net.nvidia.com/v1alpha1
-kind: NicConfigurationTemplate
-metadata:
-  name: spc-x-config
-  namespace: nvidia-network-operator
-spec:
-  nicSelector:
-    nicType: a2dc
-    pciAddresses:
-    - 0000:18:00.0
-    - 0000:3a:00.0
-    - 0000:4d:00.0
-    - 0000:5d:00.0
-    - 0000:9b:00.0
-    - 0000:ba:00.0
-    - 0000:ca:00.0
-    - 0000:db:00.0
-  nodeSelector:
-    node-role.kubernetes.io/worker: ""
-  resetToDefault: false
-  template:
-    linkType: Ethernet
-    numVfs: 1
-    spectrumXOptimized:
-      enabled: true
-      overlay: none
-      version: RA2.1
-EOF
-~~~
-
-Now let's create the NicConfigurationTemplate on the cluster.
-
-~~~bash
-$ oc create -f nic-config-template.yaml
-nicconfigurationtemplate.configuration.net.nvidia.com/spc-x-config created
-~~~
-
-Let's tail the logs again of the `nic-configuration-operator` pod again.
-
-~~~bash
-$ oc logs -f -n nvidia-network-operator nic-configuration-operator-687fc9cc6-cwb77
-2026-05-06T09:23:10.177271187Z	LEVEL(-2)	controller/nicconfigurationtemplate_controller.go:126	Applying template spc-x-config to device dell-h200-3-a2dc-vn0kk4nrfcbnv48b63dz
-2026-05-06T09:23:10.177287008Z	LEVEL(-2)	controller/nicconfigurationtemplate_controller.go:126	Applying template spc-x-config to device dell-h200-3-a2dc-vn0kk4nrfcbnv48b63ek
-2026-05-06T09:23:10.177293925Z	LEVEL(-2)	controller/nicconfigurationtemplate_controller.go:126	Applying template spc-x-config to device dell-h200-3-a2dc-vn0kk4nrfcbnv48b63fv
-2026-05-06T09:23:10.177298917Z	LEVEL(-2)	controller/nicconfigurationtemplate_controller.go:126	Applying template spc-x-config to device dell-h200-3-a2dc-vn0kk4nrfcbnv48u600r
-2026-05-06T09:23:10.177305884Z	LEVEL(-2)	controller/nicconfigurationtemplate_controller.go:126	Applying template spc-x-config to device dell-h200-2-a2dc-vn0kk4nrfcbnv48b63fz
-2026-05-06T09:23:10.177311179Z	LEVEL(-2)	controller/nicconfigurationtemplate_controller.go:126	Applying template spc-x-config to device dell-h200-2-a2dc-vn0kk4nrfcbnv495600o
-2026-05-06T09:23:10.177316032Z	LEVEL(-2)	controller/nicconfigurationtemplate_controller.go:126	Applying template spc-x-config to device dell-h200-3-a2dc-vn0kk4nrfcbnv48b63bk
-2026-05-06T09:23:10.177320412Z	LEVEL(-2)	controller/template_matcher.go:86	Device doesn't match any configuration template, resetting the spec	{"device": "dell-h200-3-a2dc-vn0kk4nrfcbnv48b63jw"}
-2026-05-06T09:23:10.226463124Z	LEVEL(-2)	controller/nicconfigurationtemplate_controller.go:126	Applying template spc-x-config to device dell-h200-3-a2dc-vn0kk4nrfcbnv48b63ka
-2026-05-06T09:23:10.226473054Z	LEVEL(-2)	controller/template_matcher.go:86	Device doesn't match any configuration template, resetting the spec	{"device": "dell-h200-2-a2dc-vn0kk4nrfcbnv48b637k"}
-2026-05-06T09:23:10.276467313Z	LEVEL(-2)	controller/nicconfigurationtemplate_controller.go:126	Applying template spc-x-config to device dell-h200-2-a2dc-vn0kk4nrfcbnv48b63ch
-2026-05-06T09:23:10.276488071Z	LEVEL(-2)	controller/template_matcher.go:86	Device doesn't match any configuration template, resetting the spec	{"device": "dell-h200-3-a2dc-il0hfwrm7403146a00k8"}
-2026-05-06T09:23:10.324975338Z	LEVEL(-2)	controller/nicconfigurationtemplate_controller.go:126	Applying template spc-x-config to device dell-h200-3-a2dc-vn0kk4nrfcbnv48b63es
-2026-05-06T09:23:10.324983742Z	LEVEL(-2)	controller/nicconfigurationtemplate_controller.go:126	Applying template spc-x-config to device dell-h200-3-a2dc-vn0kk4nrfcbnv48b63j5
-2026-05-06T09:23:10.324989508Z	LEVEL(-2)	controller/template_matcher.go:86	Device doesn't match any configuration template, resetting the spec	{"device": "dell-h200-2-a2dc-il0hfwrm7403146a00mn"}
-2026-05-06T09:23:10.376169565Z	LEVEL(-2)	controller/nicconfigurationtemplate_controller.go:126	Applying template spc-x-config to device dell-h200-2-a2dc-vn0kk4nrfcbnv48b63f3
-~~~
-
-If everything looks good we can move onto the next section.
 
 ## Configuring NVIDIA GPU Operator
 
