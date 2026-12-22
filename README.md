@@ -722,125 +722,92 @@ NAME                 STATUS   VOLUME               CAPACITY   ACCESS MODES   STO
 nic-fw-storage-pvc   Bound    nfs-nic-fw-storage   10Gi       RWX                           <unset>                 13s
 ~~~
 
-Now we can generate the NicClusterPolicy for our cluster.
+Now we can generate the NicClusterPolicy for our cluster. The file is in `config/nicclusterpolicy.yaml` — it matches the live cluster exactly:
 
 ~~~bash
-$ cat <<EOF > ncp-spectrumx.yaml
+$ oc apply -f config/nicclusterpolicy.yaml
+nicclusterpolicy.mellanox.com/nic-cluster-policy created
+~~~
+
+~~~yaml
 apiVersion: mellanox.com/v1alpha1
 kind: NicClusterPolicy
 metadata:
   name: nic-cluster-policy
 spec:
+  global:
+    imagePullSecrets:
+      - ngc-secret
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: feature.node.kubernetes.io/pci-15b3.present
+              operator: In
+              values: ["true"]
   nicConfigurationOperator:
-    configurationDaemon:
-      containerResources:
-      - limits:
-          cpu: 1000m
-          memory: 10000Mi
-        name: nic-configuration-daemon
-        requests:
-          cpu: 1000m
-          memory: 10000Mi
-      image: nic-configuration-operator-daemon
-      imagePullSecrets: []
+    operator:
+      image: nic-configuration-operator
       repository: nvcr.io/nvidia/mellanox
-      version: network-operator-v26.1.0
-    logLevel: debug
+      version: network-operator-v26.7.1
+    configurationDaemon:
+      image: nic-configuration-operator-daemon
+      repository: nvcr.io/nvidia/mellanox
+      version: network-operator-v26.7.1
+    logLevel: info
     nicFirmwareStorage:
       availableStorageSize: 1Gi
       create: false
       pvcName: nic-fw-storage-pvc
-    operator:
-      containerResources:
-      - limits:
-          cpu: 1000m
-          memory: 10000Mi
-        name: nic-configuration-operator
-        requests:
-          cpu: 1000m
-          memory: 10000Mi
-      image: nic-configuration-operator
-      imagePullSecrets: []
-      repository: nvcr.io/nvidia/mellanox
-      version: network-operator-v26.1.0
   nvIpam:
-    enableWebhook: false
     image: nvidia-k8s-ipam
-    imagePullSecrets: []
     repository: nvcr.io/nvidia/mellanox
-    version: network-operator-v26.1.0
-  ofedDriver:
-    env:
-    - name: UNLOAD_STORAGE_MODULES
-      value: "true"
-    forcePrecompiled: false
-    image: doca-driver
-    imagePullSecrets: []
-    livenessProbe:
-      initialDelaySeconds: 30
-      periodSeconds: 30
-    readinessProbe:
-      initialDelaySeconds: 10
-      periodSeconds: 30
-    repository: nvcr.io/nvidia/mellanox
-    startupProbe:
-      initialDelaySeconds: 10
-      periodSeconds: 20
-    terminationGracePeriodSeconds: 300
-    upgradePolicy:
-      autoUpgrade: true
-      drain:
-        deleteEmptyDir: true
-        enable: true
-        force: true
-        timeoutSeconds: 300
-      maxParallelUpgrades: 1
-      safeLoad: false
-    version: doca3.3.0-26.01-1.0.0.0-0
-  secondaryNetwork:             
-    cniPlugins:
-      image: plugins
-      imagePullSecrets: []
-      repository: nvcr.io/nvidia/mellanox
-      version: network-operator-v26.1.0  
+    version: network-operator-v26.7.1
+    enableWebhook: false
   spectrumXOperator:
     image: spectrum-x-operator
-    imagePullSecrets: []
     repository: nvcr.io/nvidia/mellanox
-    version: network-operator-v26.1.0
-EOF
+    version: network-operator-v26.7.1
+    xPlane:
+      image: xplane
+      repository: nvcr.io/nvidia/doca
+      version: 3.5.0041
 ~~~
 
-Next we can create the NicClusterPolicy custom resource on the cluster.
+> **CRITICAL — do NOT add `ofedDriver` or `secondaryNetwork` stanzas.**
+> MOFED is baked into the node OS image (Phase 0, see `image-build/`) —
+> adding an `ofedDriver` stanza makes the NNO try to deploy a DOCA driver
+> container that has no DTK for the custom el10nv kernel, which fails and
+> blocks ALL other components from deploying. The SR-IOV helm chart already
+> provides the CNI plugins (ovs-cni, rdma-cni, etc.).
 
-~~~bash
-$ oc create -f ncp-spectrumx.yaml 
-nicclusterpolicy.mellanox.com/nic-cluster-policy created
-~~~
+> **Version alignment**: all `network-operator-v26.7.1` versions match the
+> NNO helm chart version (26.7.1 from Phase 4). The `xplane` image
+> (3.5.0041) is the DOCA version from `nvcr.io/nvidia/doca` — it programs
+> the hardware flows on br-xplane and is managed by the spectrum-x operator.
+
+> **`ngc-secret`** under `imagePullSecrets`: needed only if pulling from
+> `nvcr.io/nvstaging` (pre-release). The public `nvcr.io/nvidia` registries
+> don't require it. Keep the reference if you have staging builds; remove it
+> otherwise.
 
 We can validate the NicClusterPolicy by looking at the running pods.
 
 ~~~bash
 $ oc get pods -n nvidia-network-operator
-NAME                                                          READY   STATUS    RESTARTS   AGE
-mofed-rhel9.6-bf9699c58-ds-5wbpr                              2/2     Running   0          5m3s
-mofed-rhel9.6-bf9699c58-ds-79qkd                              2/2     Running   0          5m3s
-nic-configuration-daemon-25pbl                                1/1     Running   0          59s
-nic-configuration-daemon-fxs7b                                1/1     Running   0          62s
-nic-configuration-operator-687fc9cc6-cwb77                    1/1     Running   0          5m1s
-nv-ipam-controller-6649d985b5-6499q                           1/1     Running   0          5m2s
-nv-ipam-controller-6649d985b5-dtvrp                           1/1     Running   0          5m2s
-nv-ipam-node-5zhm6                                            1/1     Running   0          5m2s
-nv-ipam-node-6llj7                                            1/1     Running   0          5m2s
-nv-ipam-node-d6mxg                                            1/1     Running   0          5m2s
-nv-ipam-node-nb745                                            1/1     Running   0          5m2s
-nv-ipam-node-p9lvd                                            1/1     Running   0          5m2s
-nvidia-network-operator-controller-manager-5b9f9dd668-n7262   1/1     Running   0          6m35s
-spectrum-x-flowcontroller-448jw                               1/1     Running   0          5m
-spectrum-x-flowcontroller-8fvts                               1/1     Running   0          5m
+NAME                                       READY   STATUS    RESTARTS   AGE
+network-operator-xxxxx                     1/1     Running   0          5m
+nic-configuration-operator-xxxxx           1/1     Running   0          5m
+nv-ipam-controller-xxxxx                   1/1     Running   0          5m
+spectrum-x-flowcontroller-xxxxx            1/1     Running   0          5m
+xplane-ds-xxxxx                            1/1     Running   0          4m
 ~~~
 
-If everything looks good we can move onto the next section of the documentation.
+~~~bash
+$ oc get nicclusterpolicy nic-cluster-policy
+NAME                 STATUS
+nic-cluster-policy   ready
+~~~
 
 ## Configuring NVIDIA Maintenance Operator
 
