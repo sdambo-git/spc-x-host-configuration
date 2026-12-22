@@ -1,0 +1,127 @@
+# GPU ClusterPolicy — matches the live cp-7 cluster (verified 2026-12-22)
+#
+# Key settings:
+#   driver.version: 620.70.10 (compiled on the trays via the custom DTK)
+#   driver.kernelModuleType: open
+#   operator.use_ocp_driver_toolkit: true — points at the custom DTK
+#     ImageStream tag (see Phase 0 + GPU operator section in README)
+#   gds: nvidia-fs 2.29.4 (GPU Direct Storage)
+#   gdrcopy: enabled
+#   mig.strategy: single, migManager: all-disabled
+#
+# GOTCHAS (learned on cp-7):
+# - The driver is NOT baked into the OS image — the operator compiles it
+#   on each tray inside the DTK container (~5-15 min per node after boot).
+# - Driver DS restarts UNLOAD nvidia-peermem — re-run
+#   nvidia-peermem/peermem-load.sh after any driver pod recreation.
+# - Driver version changes require rebuilding peermem (peermem-build.sh).
+# - upgradePolicy.autoUpgrade: true but drain.enable: false — the daemonset
+#   rolls without draining (the Maintenance Operator handles NIC work).
+apiVersion: nvidia.com/v1
+kind: ClusterPolicy
+metadata:
+  name: gpu-cluster-policy
+spec:
+  vgpuDeviceManager:
+    config:
+      default: default
+    enabled: true
+  migManager:
+    config:
+      default: all-disabled
+      name: default-mig-parted-config
+    enabled: true
+  operator:
+    defaultRuntime: crio
+    initContainer: {}
+    runtimeClass: nvidia
+    use_ocp_driver_toolkit: true
+  dcgm:
+    enabled: true
+  gfd:
+    enabled: true
+  dcgmExporter:
+    config:
+      name: ''
+    serviceMonitor:
+      enabled: true
+    enabled: true
+  cdi:
+    default: false
+    enabled: false
+  driver:
+    repository: nvcr.io/nvidia
+    image: driver
+    version: "620.70.10"
+    licensingConfig:
+      nlsEnabled: true
+      configMapName: ''
+    kernelModuleType: open
+    certConfig:
+      name: ''
+    kernelModuleConfig:
+      name: ''
+    upgradePolicy:
+      autoUpgrade: true
+      drain:
+        deleteEmptyDir: false
+        enable: false
+        force: false
+        timeoutSeconds: 300
+      maxParallelUpgrades: 1
+      maxUnavailable: 25%
+      podDeletion:
+        deleteEmptyDir: false
+        force: false
+        timeoutSeconds: 300
+      waitForCompletion:
+        timeoutSeconds: 0
+      kernelModuleType: auto
+    repoConfig:
+      configMapName: ''
+    virtualTopology:
+      config: ''
+    enabled: true
+    useNvidiaDriverCRD: false
+  devicePlugin:
+    config:
+      name: ''
+      default: ''
+    mps:
+      root: /run/nvidia/mps
+    enabled: true
+  gdrcopy:
+    enabled: true
+  kataManager:
+    config:
+      artifactsDir: /opt/nvidia-gpu-operator/artifacts/runtimeclasses
+  mig:
+    strategy: single
+  sandboxDevicePlugin:
+    enabled: true
+  validator:
+    plugin:
+      env:
+        - name: WITH_WORKLOAD
+          value: 'false'
+  nodeStatusExporter:
+    enabled: true
+  daemonsets:
+    rollingUpdate:
+      maxUnavailable: '1'
+    updateStrategy: RollingUpdate
+  sandboxWorkloads:
+    defaultWorkload: container
+    enabled: false
+  gds:
+    enabled: true
+    image: nvidia-fs
+    repository: nvcr.io/nvidia/cloud-native
+    version: "2.29.4"
+  vgpuManager:
+    enabled: false
+  vfioManager:
+    enabled: true
+  toolkit:
+    installDir: /usr/local/nvidia
+    enabled: true

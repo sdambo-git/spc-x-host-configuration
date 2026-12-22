@@ -1094,189 +1094,88 @@ $ oc get nicdevices -n nvidia-network-operator -o custom-columns='NAME:.metadata
 
 ## Configuring NVIDIA GPU Operator
 
-The NVIDIA GPU Operator is installed but we need to create a GPU cluster policy custom resource file like the one below.
+The NVIDIA GPU Operator is installed but we need to create the GPU ClusterPolicy
+custom resource. The file is in `config/gpu-cluster-policy-26.7.3.yaml` — it
+matches the live cluster exactly:
 
 ~~~bash
-$ cat <<EOF > gpu-cluster-policy.yaml 
-apiVersion: nvidia.com/v1
-kind: ClusterPolicy
-metadata:
-  name: gpu-cluster-policy
-spec:
-  vgpuDeviceManager:
-    config:
-      default: default
-    enabled: true
-  migManager:
-    config:
-      default: all-disabled
-      name: default-mig-parted-config
-    enabled: true
-  operator:
-    defaultRuntime: crio
-    initContainer: {}
-    runtimeClass: nvidia
-    use_ocp_driver_toolkit: true
-  dcgm:
-    enabled: true
-  gfd:
-    enabled: true
-  dcgmExporter:
-    config:
-      name: ''
-    serviceMonitor:
-      enabled: true
-    enabled: true
-  cdi:
-    default: false
-    enabled: false
-  driver:
-    licensingConfig:
-      nlsEnabled: true
-      configMapName: ''
-    kernelModuleType: open
-    certConfig:
-      name: ''
-    kernelModuleConfig:
-      name: ''
-    upgradePolicy:
-      autoUpgrade: true
-      drain:
-        deleteEmptyDir: false
-        enable: false
-        force: false
-        timeoutSeconds: 300
-      maxParallelUpgrades: 1
-      maxUnavailable: 25%
-      podDeletion:
-        deleteEmptyDir: false
-        force: false
-        timeoutSeconds: 300
-      waitForCompletion:
-        timeoutSeconds: 0
-      kernelModuleType: auto
-    repoConfig:
-      configMapName: ''
-    virtualTopology:
-      config: ''
-    enabled: true
-    useNvidiaDriverCRD: false
-  devicePlugin:
-    config:
-      name: ''
-      default: ''
-    mps:
-      root: /run/nvidia/mps
-    enabled: true
-  gdrcopy:
-    enabled: true
-  kataManager:
-    config:
-      artifactsDir: /opt/nvidia-gpu-operator/artifacts/runtimeclasses
-  mig:
-    strategy: single
-  sandboxDevicePlugin:
-    enabled: true
-  validator:
-    plugin:
-      env:
-        - name: WITH_WORKLOAD
-          value: 'false'
-  nodeStatusExporter:
-    enabled: true
-  daemonsets:
-    rollingUpdate:
-      maxUnavailable: '1'
-    updateStrategy: RollingUpdate
-  sandboxWorkloads:
-    defaultWorkload: container
-    enabled: false
-  gds:
-    enabled: true
-    image: nvidia-fs
-    repository: nvcr.io/nvidia/cloud-native
-    version: 2.27.3
-  vgpuManager:
-    enabled: false
-  vfioManager:
-    enabled: true
-  toolkit:
-    installDir: /usr/local/nvidia
-    enabled: true
-EOF
+$ oc apply -f config/gpu-cluster-policy-26.7.3.yaml
+clusterpolicy.nvidia.com/gpu-cluster-policy configured
 ~~~
 
-With the GPU ClusterPolicy custom resource generated, let's create it on the cluster on the cluster.
+Key settings on this cluster:
+
+| Setting | Value | Why |
+|---|---|---|
+| `driver.version` | `620.70.10` | compiled on the trays via the custom DTK (Phase 0) |
+| `driver.kernelModuleType` | `open` | open kernel modules for the el10nv kernel |
+| `operator.use_ocp_driver_toolkit` | `true` | points at the custom DTK ImageStream tag |
+| `gds.version` | `2.29.4` | GPU Direct Storage (nvidia-fs) |
+| `gdrcopy.enabled` | `true` | GPUDirect RDMA copy support |
+| `mig.strategy` | `single` | no MIG partitioning on GB300 |
+| `migManager.config.default` | `all-disabled` | all GPUs available as full devices |
+| `daemonsets.rollingUpdate.maxUnavailable` | `1` | one node at a time |
+
+> **The driver is NOT baked into the OS image** — the operator compiles it
+> on each tray inside the custom Driver Toolkit container (~5-15 min per
+> node after boot). See Phase 0 for the DTK image build.
+
+### Point the operator at the DTK (ImageStream tag)
+
+Before applying the ClusterPolicy, digest-pin the `openshift/driver-toolkit`
+ImageStream tag to the custom DTK image:
 
 ~~~bash
-$ oc create -f gpu-cluster-policy.yaml
-clusterpolicy.nvidia.com/gpu-cluster-policy created
+$ oc import-image driver-toolkit -n openshift --confirm     --from quay.io/sdambo/driver-toolkit-gb300@sha256:<DTK_DIGEST>
 ~~~
 
-Then let's validate the pods are all running.  
+> Use the digest from `skopeo inspect` (never from `podman inspect`) — see
+> Phase 0, step 3. Verify: `oc get istag driver-toolkit:10.2.20260922-0 -n openshift`
+
+### Verify the ClusterPolicy is ready
 
 ~~~bash
-$ oc get pods -n nvidia-gpu-operator
-NAME                                           READY   STATUS      RESTARTS      AGE
-gpu-feature-discovery-8lp24                    1/1     Running     0             4m14s
-gpu-feature-discovery-9schj                    1/1     Running     0             4m44s
-gpu-operator-646fb4476b-lkffh                  1/1     Running     0             4h43m
-nvidia-container-toolkit-daemonset-766vl       1/1     Running     0             4m44s
-nvidia-container-toolkit-daemonset-89mjj       1/1     Running     0             4m14s
-nvidia-cuda-validator-6kltl                    0/1     Completed   0             103s
-nvidia-cuda-validator-wfxk2                    0/1     Completed   0             69s
-nvidia-dcgm-exporter-6h22n                     1/1     Running     2 (74s ago)   4m44s
-nvidia-dcgm-exporter-cn2cp                     0/1     Running     2 (39s ago)   4m14s
-nvidia-dcgm-t2hc6                              1/1     Running     0             4m14s
-nvidia-dcgm-vgvxt                              1/1     Running     0             4m44s
-nvidia-device-plugin-daemonset-9l75p           1/1     Running     0             4m14s
-nvidia-device-plugin-daemonset-ct7sg           1/1     Running     0             4m44s
-nvidia-driver-daemonset-9.6.20260510-0-pg4wj   4/4     Running     0             4m51s
-nvidia-driver-daemonset-9.6.20260510-0-xmtk6   4/4     Running     0             4m51s
-nvidia-mig-manager-hdbfv                       1/1     Running     0             26s
-nvidia-mig-manager-sqqpn                       1/1     Running     0             26s
-nvidia-node-status-exporter-cr56n              1/1     Running     0             4m48s
-nvidia-node-status-exporter-sk5ww              1/1     Running     0             4m48s
-nvidia-operator-validator-98clm                1/1     Running     0             4m14s
-nvidia-operator-validator-nsd9d                1/1     Running     0             4m44s
+$ oc get clusterpolicy gpu-cluster-policy
+NAME                 STATUS
+gpu-cluster-policy   ready
 ~~~
 
-Validate that `nvidia-smi` reponds and kernel modules are loaded.
+### Verify the driver pods are running
 
 ~~~bash
-$ oc rsh -n nvidia-gpu-operator $(oc -n nvidia-gpu-operator get pod -o name -l app.kubernetes.io/component=nvidia-driver | head -1)
-sh-5.1# nvidia-smi
-Fri Oct 31 16:04:06 2025       
-+-----------------------------------------------------------------------------------------+
-| NVIDIA-SMI 580.95.05              Driver Version: 580.95.05      CUDA Version: 13.0     |
-+-----------------------------------------+------------------------+----------------------+
-| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
-| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
-|                                         |                        |               MIG M. |
-|=========================================+========================+======================|
-|   0  NVIDIA GH200 480GB             On  |   00000009:01:00.0 Off |                    0 |
-| N/A   24C    P0             85W /  700W |       0MiB /  97871MiB |      0%      Default |
-|                                         |                        |             Disabled |
-+-----------------------------------------+------------------------+----------------------+
-
-+-----------------------------------------------------------------------------------------+
-| Processes:                                                                              |
-|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
-|        ID   ID                                                               Usage      |
-|=========================================================================================|
-|  No running processes found                                                             |
-+-----------------------------------------------------------------------------------------+
-
-sh-5.1# lsmod|grep nvidia
-nvidia_fs             303104  0
-nvidia_modeset       1949696  0
-nvidia_uvm           3305472  12
-nvidia              14544896  26 nvidia_uvm,nvidia_fs,gdrdrv,nvidia_modeset
-video                  69632  1 nvidia_modeset
-nvidia_cspmu           40960  0
-arm_cspmu_module       32768  1 nvidia_cspmu
-drm                   684032  5 drm_kms_helper,ast,drm_shmem_helper,nvidia
+$ oc get pods -n nvidia-gpu-operator | grep driver
+nvidia-driver-daemonset-10.2.20260922-0-c9mzj   4/4     Running   0          9d
+nvidia-driver-daemonset-10.2.20260922-0-kwnrr   4/4     Running   0          9d
 ~~~
+
+> The `4/4` containers per driver pod: nvidia-driver-ctr + nvidia-fs-ctr +
+> nvidia-gdrcopy-ctr + openshift-driver-toolkit-ctr.
+
+### Verify on a worker
+
+~~~bash
+$ oc debug node/compute-tray-3 -- chroot /host bash -c 'nvidia-smi -L'
+GPU 0: NVIDIA GB300 (UUID: GPU-...)
+GPU 1: NVIDIA GB300 (UUID: GPU-...)
+GPU 2: NVIDIA GB300 (UUID: GPU-...)
+GPU 3: NVIDIA GB300 (UUID: GPU-...)
+
+$ oc debug node/compute-tray-3 -- chroot /host bash -c 'lsmod | grep nvidia'
+nvidia_fs             458752  0
+nvidia_modeset       1703936  0
+nvidia_uvm           2162688  0
+nvidia              16842752  73 nvidia_uvm,nvidia_fs,gdrdrv,nvidia_modeset
+~~~
+
+> **GOTCHAS (learned on cp-7):**
+> - Driver DS restarts **unload nvidia-peermem** — re-run
+>   `nvidia-peermem/peermem-load.sh <node>` after any driver pod recreation.
+> - Driver version changes require **rebuilding peermem** (the module links
+>   against the driver source).
+> - After each node reboot the driver takes ~5-15 min to rebuild — pods
+>   requesting `nvidia.com/gpu` stay Pending until the driver is loaded.
+> - `WITH_WORKLOAD: false` in the validator — we don't run the validator's
+>   CUDA test workload (it would fail without the NCCL env overrides).
 
 If everything looks good we can move onto the next section.
 
