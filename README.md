@@ -230,13 +230,52 @@ skopeo inspect --authfile ~/.docker/config.json docker://quay.io/sdambo/driver-t
 # -> the digest of YOUR build (cp-7's original was sha256:abd897fc...)
 ```
 
-Wire the digest into the `openshift/driver-toolkit` ImageStream tag (done
-later together with the GPU operator configuration — see that section).
-
 > ⚠️ **DTK gotchas** (all hit on cp-7 — details in image-build/README.md):
 > the kernel-RPM self-link bug (`ln: File exists`), `ln -sfn` vs `ln -sf`,
 > vmlinuz validation by dtk-build-driver, and missing `video.ko` from
 > `kernel-64k-modules` if only devel is installed.
+
+### 4. Wire the Driver Toolkit into the cluster
+
+This is independent of the GPU operator — do it as soon as the DTK is
+pushed; the operator (installed later) only **consumes** the tag. Two
+shells again: the digest comes from the build host, the import runs on the
+**bastion**:
+
+```bash
+# bastion
+DTK_TAG=10.2.20261118-0              # = the RHCOS version of your base
+DTK_DIGEST="sha256:<literal-from-skopeo-inspect>"
+oc import-image driver-toolkit:${DTK_TAG} -n openshift --confirm \
+  --from quay.io/sdambo/driver-toolkit-gb300@${DTK_DIGEST}
+```
+
+Verify the tag exists and points at your digest:
+
+```bash
+$ oc get istag driver-toolkit:${DTK_TAG} -n openshift
+NAME                             IMAGE REFERENCE                                          UPDATED
+driver-toolkit:10.2.20261118-0   quay.io/sdambo/driver-toolkit-gb300@sha256:<your digest>   ...
+```
+
+How the cluster consumes it: once the GPU operator (below) runs with
+`operator.use_ocp_driver_toolkit: true` in the ClusterPolicy, it creates
+the driver DaemonSet with an `openshift-driver-toolkit-ctr` sidecar whose
+image resolves to `driver-toolkit:${DTK_TAG}` — the tag it derives from
+each node's OS version (that is why the tag must match the pivoted nodes).
+The NVIDIA driver (620.70.10) compiles inside that container, ~5-15 min
+per node after boot.
+
+> ⚠️ **If the trays previously ran a driver-in-OS image**, or you re-pin
+> the DTK while the operator is already running: the nodes keep a stale
+> `nvidia.com/gpu.deploy.driver` label and the driver pod never
+> schedules. Reset it:
+>
+> ```bash
+> for n in compute-tray-3 compute-tray-12; do
+>   oc label node $n nvidia.com/gpu.deploy.driver=true --overwrite
+> done
+> ```
 
 Once both images are built and the workers run the custom kernel, continue
 with the operator configuration below.
@@ -1367,23 +1406,18 @@ Key settings on this cluster:
 
 ### Point the operator at the DTK (ImageStream tag)
 
-Before applying the ClusterPolicy, digest-pin the `openshift/driver-toolkit`
-ImageStream tag to the custom DTK image. The **tag must be the one the GPU
-operator derives from the pivoted nodes** (Phase 0, step 3 — cp-7's original
-was `10.2.20260922-0`, the 4.22.25 rebuild is `10.2.20261118-0`), and a
-fresh cluster's stream only ships the stock-RHCOS tags, so the import
-creates it:
+The ImageStream pin was done in **Phase 0, step 4**. Before applying the
+ClusterPolicy, verify the tag is in place and points at your digest — the
+operator resolves the driver DaemonSet's toolkit sidecar to
+`driver-toolkit:${DTK_TAG}`, the tag it derives from each pivoted node's
+OS version (cp-7's original was `10.2.20260922-0`, the 4.22.25 rebuild is
+`10.2.20261118-0`):
 
 ~~~bash
-$ DTK_DIGEST="sha256:<literal-from-skopeo-inspect-on-the-build-host>"
-$ oc import-image driver-toolkit:${DTK_TAG} -n openshift --confirm \
-    --from quay.io/sdambo/driver-toolkit-gb300@${DTK_DIGEST}
+$ oc get istag driver-toolkit:${DTK_TAG} -n openshift
+NAME                             IMAGE REFERENCE                                          UPDATED
+driver-toolkit:10.2.20261118-0   quay.io/sdambo/driver-toolkit-gb300@sha256:<your digest>   ...
 ~~~
-
-> Use the digest from `skopeo inspect` (never from `podman inspect`) — see
-> Phase 0, step 3. Two shells again: the digest comes from the build host,
-> this runs on the bastion. Verify:
-> `oc get istag driver-toolkit:${DTK_TAG} -n openshift`
 
 ### Verify the ClusterPolicy is ready
 

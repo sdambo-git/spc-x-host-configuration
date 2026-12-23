@@ -179,12 +179,22 @@ as the node image):
 ### 2d. Wire it into the cluster
 
 Digest-pin the `openshift/driver-toolkit` ImageStream tag with the digest
-(two shells: digest from the build host, import on the bastion):
-`oc import-image driver-toolkit:${DTK_TAG} -n openshift --confirm --from
-quay.io/sdambo/driver-toolkit-gb300@${DTK_DIGEST}` — then apply the GPU
-operator ClusterPolicy (see the cluster runbook's GPU operator section),
-clear stale `gpu.deploy.driver` node labels, and let the driver DaemonSet
-rebuild the driver (~5-15 min per node).
+(two shells: digest from the build host, import on the bastion — the full
+sequence with verification is in the cluster runbook's Phase 0, step 4):
+
+    oc import-image driver-toolkit:${DTK_TAG} -n openshift --confirm \
+      --from quay.io/sdambo/driver-toolkit-gb300@${DTK_DIGEST}
+
+Then apply the GPU operator ClusterPolicy (see the cluster runbook's GPU
+operator section). If the trays previously ran a driver-in-OS image, or
+you re-pin the DTK while the operator is running, reset the stale node
+labels so the driver pod schedules:
+
+    for n in <worker1> <worker2>; do
+      oc label node $n nvidia.com/gpu.deploy.driver=true --overwrite
+    done
+
+Let the driver DaemonSet rebuild the driver (~5-15 min per node).
 
 ---
 
