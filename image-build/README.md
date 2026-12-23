@@ -191,6 +191,15 @@ DaemonSet rebuild the driver (~5-15 min per node).
 - OFED is baked into the OS image — skip `ofedDriver` in the Network
   Operator's NicClusterPolicy. The GPU driver is NOT in the OS — the GPU
   operator compiles it via this DTK.
+- **The doca-mofed repo is a moving candidate stream** — never leave an
+  `mlnx-ofa_kernel*` spec unpinned. After the December build NVIDIA
+  published 2610.0.60/2610.0.77 packages built for the standard `el10_2`/
+  `el10_3` kernels; dnf's best candidate for an unpinned
+  `mlnx-ofa_kernel-modules-64k` then resolves to those and the transaction
+  dies on missing `kernel(...)` symbols. Pin BOTH the kmod and the modules
+  package to `${ofed_release}`; the failsafe check verifies both installed
+  NEVRAs carry the el10nv kver. (The DOCA userspace has no such problem —
+  the `ovs-doca-3.5` stream repo is version-pinned by its URL.)
 - Keep the quay repositories **public** during build/push/apply. If they must
   be private, mirror the images into the OpenShift internal registry first.
 

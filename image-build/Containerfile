@@ -92,7 +92,7 @@ dnf install --assumeyes \
   mft \
   libunwind \
   "mlnx-ofa_kernel-64k-${ofed_release}.aarch64" \
-  mlnx-ofa_kernel-modules-64k
+  "mlnx-ofa_kernel-modules-64k-${ofed_release}.aarch64"
 
 # RHCOS does not preserve /var across boots, so the RPM-owned libraries have to
 # live in the image and be re-exposed at /opt by tmpfiles on every boot.
@@ -120,8 +120,8 @@ fi
 rpm -q --provides libibverbs | grep -q 'MLX5_1.25.1'
 rpm -q --provides libibverbs | grep -q 'MLX5_1.27'
 
-rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}\n' mlnx-ofa_kernel-64k \
-  | grep -q "kver.${mofed_kver}"
+rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}\n' mlnx-ofa_kernel-64k mlnx-ofa_kernel-modules-64k \
+  | grep -c "kver.${mofed_kver}" | grep -q '^2$'
 test -d /usr/lib/opt/mellanox/collectx
 
 kver=$(ls /usr/lib/modules)
