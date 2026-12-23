@@ -2,9 +2,15 @@
 #
 # ⚠️ THE DIGEST BELOW IS THE ORIGINAL cp-7 BUILD — that image was DELETED
 # from quay.io. Always replace it with the digest of YOUR build before
-# applying (skopeo inspect, never podman inspect):
+# applying (skopeo inspect, never podman inspect). Two shells: take the
+# digest on the build host, apply on the bastion (kubeconfig) — carry the
+# literal across:
 #
+#   # build host
 #   NEW_DIGEST=$(skopeo inspect "docker://quay.io/sdambo/rhcos-gb300-el10nv:<tag>" | jq -r .Digest)
+#   # bastion
+#   export KUBECONFIG=~/workspaces/spectrumx/kubeconfig-cp-7
+#   NEW_DIGEST="sha256:<literal>"
 #   sed "s|@sha256:[0-9a-f]*|@${NEW_DIGEST}|" worker-machineconfig.yaml | oc apply -f -
 #
 # - kernelArguments: the IOMMU settings this platform needs (see the

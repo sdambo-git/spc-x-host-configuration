@@ -112,10 +112,17 @@ What the build does, in order:
 The pivot MachineConfig is `worker-machineconfig.yaml` in this directory
 (`os-layer-gb300-rh4nv`: `osImageURL` + the IOMMU kernel args). The digest
 in the file is the original cp-7 build (deleted from quay) — swap in the
-digest of YOUR build; the MCO reboots the workers one at a time (~30-45
-min):
+digest of YOUR build. Two shells are involved: the digest is taken on the
+**build host** (where you pushed), the apply runs on the **bastion**
+(where the kubeconfig lives) — carry the literal across:
 
+    # build host
     NEW_DIGEST=$(skopeo inspect "docker://quay.io/sdambo/rhcos-gb300-el10nv:<tag>" | jq -r .Digest)
+
+    # bastion
+    export KUBECONFIG=~/workspaces/spectrumx/kubeconfig-cp-7
+    cd ~/workspaces/spectrumx/gb300-rhcos
+    NEW_DIGEST="sha256:<literal-from-the-build-host>"
     sed "s|@sha256:[0-9a-f]*|@${NEW_DIGEST}|" worker-machineconfig.yaml | oc apply -f -
     oc get mcp worker          # wait for UPDATED=True
 

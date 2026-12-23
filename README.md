@@ -161,14 +161,22 @@ skopeo inspect "docker://${IMAGE_TAG}" | jq -r '.Digest'
 
 The pivot MachineConfig is **`image-build/worker-machineconfig.yaml`**
 (`os-layer-gb300-rh4nv`): `osImageURL` + the IOMMU kernel arguments. The
-digest in the file is the original cp-7 build (deleted from quay) — **swap
-in the digest of your build** before applying. The MCO reboots the workers
-one at a time (~30-45 min):
+digest in the file is the original cp-7 build (deleted from quay) — swap in
+the digest of YOUR build. **Two shells are involved** (same split as the
+base image): take the digest on the build host where you pushed, apply on
+the bastion where the kubeconfig lives — carry the literal across:
 
 ```bash
+# ---- build host (where you ran podman push) ----
 NEW_DIGEST="$(skopeo inspect "docker://${IMAGE_TAG}" | jq -r .Digest)"
-sed "s|@sha256:[0-9a-f]*|@${NEW_DIGEST}|" image-build/worker-machineconfig.yaml | oc apply -f -
-oc get mcp worker          # wait for UPDATED=True
+echo "${NEW_DIGEST}"                     # copy this literal value
+
+# ---- bastion ----
+export KUBECONFIG=~/workspaces/spectrumx/kubeconfig-cp-7
+cd ~/workspaces/spectrumx/gb300-rhcos    # the file also lives here
+NEW_DIGEST="sha256:<paste-the-literal>"  # different shell — NOT ${NEW_DIGEST}
+sed "s|@sha256:[0-9a-f]*|@${NEW_DIGEST}|" worker-machineconfig.yaml | oc apply -f -
+oc get mcp worker          # wait for UPDATED=True (~30-45 min, one node at a time)
 ```
 
 Verify on a node:
