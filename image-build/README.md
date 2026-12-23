@@ -28,6 +28,30 @@ Verified on cluster cp-7 (OCP 4.22.16) on 2026-12-07.
   (DTK image), `doca.repo` (NVIDIA partner repository definitions, GPG keys
   included), plus your `cluster-pull-secret.json` (not committed).
 
+### Emulation check — verify before building
+
+Both images build with `--platform linux/arm64` on an x86_64 host; the
+build fails at the first arm64 binary if `qemu-user-static` is missing or
+unregistered. Two checks, both distro-agnostic:
+
+    ls /proc/sys/fs/binfmt_misc/ | grep qemu-aarch64      # must list qemu-aarch64
+    podman run --rm --platform linux/arm64 \
+        registry.access.redhat.com/ubi9/ubi-minimal:latest uname -m      # -> aarch64
+
+If either fails, install and re-register:
+
+- **RHEL**: `dnf install qemu-user-static && systemctl restart
+  systemd-binfmt` (drop-ins in `/usr/lib/binfmt.d/`).
+- **Ubuntu/Debian**: `apt install qemu-user-static` — registration is
+  automatic via `update-binfmts`.
+
+cp-7's build host is an Ubuntu 22.04 x86_64 bastion with
+`qemu-user-static 1:6.2+dfsg-2ubuntu6.31` (both checks verified 2026-12-22).
+The emulator comes from the **build host's own archive**; the
+`packages.redhat.com`/`cdn.redhat.com` reachability above is needed by the
+**container builds themselves** (RHEL/DOCA RPM installs under emulation),
+not by the emulator.
+
 ---
 
 ## 1. `rhcos-gb300-el10nv` — the node image
@@ -167,7 +191,7 @@ DaemonSet rebuild the driver (~5-15 min per node).
 3. Update the `openshift/driver-toolkit` ImageStream tag digest.
 4. Bump the ClusterPolicy driver version if it changed.
 5. After the driver pods rebuild: **nvidia-peermem must be rebuilt**
-   (`nvidia-peermem/peermem-build.sh`) — it links against the new driver
+   (`config/nvidia-peermem/peermem-build.sh`) — it links against the new driver
    source, and the old module refuses to load against a new kernel.
 6. Re-verify: `uname -r`, `rpm -q doca-openvswitch`, `nvidia-smi -L`,
    `lsmod | grep nvidia_peermem`.
