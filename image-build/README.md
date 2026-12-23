@@ -213,6 +213,14 @@ DaemonSet rebuild the driver (~5-15 min per node).
   the `ovs-doca-3.5` stream repo is version-pinned by its URL.)
 - Keep the quay repositories **public** during build/push/apply. If they must
   be private, mirror the images into the OpenShift internal registry first.
+  A private repo fails the **pivot** with exactly this signature (validated
+  on the fresh-install rebuild): `NodeDegraded`, MCD log
+  `rpm-ostree rebase ... Fetching manifest: ... unauthorized` — the node
+  pulls `osImageURL` anonymously. Newly created quay repos default to
+  PRIVATE, so flip visibility right after the first push. Anonymous check
+  from anywhere: `skopeo inspect docker://quay.io/sdambo/<repo>@<digest>`
+  must work with **no authfile**. The MCD retries the rebase on its own
+  once the image becomes pullable.
 
 ## Rebuild checklist (when the kernel or driver version changes)
 
