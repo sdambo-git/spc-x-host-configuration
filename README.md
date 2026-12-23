@@ -159,11 +159,15 @@ skopeo inspect "docker://${IMAGE_TAG}" | jq -r '.Digest'
 
 ### 2. Pivot the workers onto the image
 
-Pin the digest in the worker MachineConfig (`osImageURL` + kernel args) and
-apply — the MCO reboots the workers one at a time (~30-45 min):
+The pivot MachineConfig is **`image-build/worker-machineconfig.yaml`**
+(`os-layer-gb300-rh4nv`): `osImageURL` + the IOMMU kernel arguments. The
+digest in the file is the original cp-7 build (deleted from quay) — **swap
+in the digest of your build** before applying. The MCO reboots the workers
+one at a time (~30-45 min):
 
 ```bash
-oc apply -f <worker-machineconfig with the new osImageURL digest>
+NEW_DIGEST="$(skopeo inspect "docker://${IMAGE_TAG}" | jq -r .Digest)"
+sed "s|@sha256:[0-9a-f]*|@${NEW_DIGEST}|" image-build/worker-machineconfig.yaml | oc apply -f -
 oc get mcp worker          # wait for UPDATED=True
 ```
 

@@ -109,10 +109,14 @@ What the build does, in order:
 
 ### 1d. Apply to the worker pool (bastion)
 
-Pin the digest in the worker MachineConfig (`osImageURL`) and apply — the
-MCO reboots the workers one at a time (~30-45 min):
+The pivot MachineConfig is `worker-machineconfig.yaml` in this directory
+(`os-layer-gb300-rh4nv`: `osImageURL` + the IOMMU kernel args). The digest
+in the file is the original cp-7 build (deleted from quay) — swap in the
+digest of YOUR build; the MCO reboots the workers one at a time (~30-45
+min):
 
-    oc apply -f <worker-machineconfig with the new osImageURL + kernel args>
+    NEW_DIGEST=$(skopeo inspect "docker://quay.io/sdambo/rhcos-gb300-el10nv:<tag>" | jq -r .Digest)
+    sed "s|@sha256:[0-9a-f]*|@${NEW_DIGEST}|" worker-machineconfig.yaml | oc apply -f -
     oc get mcp worker          # wait for UPDATED=True
 
 ### 1e. Verify on a node
