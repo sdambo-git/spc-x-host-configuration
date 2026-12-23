@@ -26,7 +26,11 @@ Verified on cluster cp-7 (OCP 4.22.16) on 2026-12-07.
   `driver-toolkit-gb300` must be **public** (see "Private repo variant" below).
 - Files in this directory: `Containerfile` (OS image), `Containerfile.dtk`
   (DTK image), `doca.repo` (NVIDIA partner repository definitions, GPG keys
-  included), plus your `cluster-pull-secret.json` (not committed).
+  included), plus your `cluster-pull-secret.json` (not committed). On a
+  fresh install, extract the pull secret from the cluster (bastion):
+  `oc extract secret/pull-secret -n openshift-config --keys=.dockerconfigjson --to=- > cluster-pull-secret.json`.
+  All four files must sit together in the directory you build from — both
+  `--authfile` and the Containerfile's `COPY doca.repo` resolve from there.
 
 ### Emulation check — verify before building
 

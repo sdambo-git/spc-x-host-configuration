@@ -77,6 +77,11 @@ any operator is configured:
   `qemu-user-static` (ARM64 emulation), reaching `packages.redhat.com` +
   `cdn.redhat.com`.
 - **cluster-pull-secret.json** — pull access to `quay.io/openshift-release-dev`.
+  **Not committed to this repo.** On a fresh install, extract it from the
+  cluster (run on the bastion):
+  `oc extract secret/pull-secret -n openshift-config --keys=.dockerconfigjson --to=- > cluster-pull-secret.json`.
+  Keep it in the build directory next to the Containerfile — both
+  `--authfile` and the Containerfile's `COPY doca.repo` resolve from there.
 - **Red Hat activation key** with the *RHEL for NVIDIA* subscription.
 - **quay.io** account; the repositories `rhcos-gb300-el10nv` and
   `driver-toolkit-gb300` must be **public**.
