@@ -193,7 +193,8 @@ The GPU operator's driver pod compiles the NVIDIA driver on each tray inside
 a Driver Toolkit container. Build the custom one on the **build host** (same
 place as the node image — only `Containerfile.dtk` is needed in the context;
 the base is the public `ubi10/ubi:10.2` and the kernel packages come from
-the subscription).
+the subscription). It does not depend on the cluster state, so you can
+build it while the workers are still pivoting.
 
 > ⚠️ **The tag must equal the RHCOS version of the base you built the node
 > image from.** After the pivot the GPU operator derives the DTK tag from
@@ -217,12 +218,15 @@ podman build --platform linux/arm64 \
 > anonymous-pull requirement as the node image; see the gotchas in
 > image-build/README.md).
 
-Push **by image ID** (pushing by tag has shipped stale images):
+Push **by image ID** (pushing by tag has shipped stale images). The build
+itself needs no authfile; for the push and the digest, add
+`--authfile ~/.docker/config.json` if that's where your quay login lives
+(podman/skopeo fall back to it, but explicit is deterministic):
 
 ```bash
 ID=$(podman inspect --format '{{.Id}}' quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG})
-podman push "$ID" docker://quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG}
-skopeo inspect docker://quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG} | jq -r .Digest
+podman push --authfile ~/.docker/config.json "$ID" docker://quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG}
+skopeo inspect --authfile ~/.docker/config.json docker://quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG} | jq -r .Digest
 # -> the digest of YOUR build (cp-7's original was sha256:abd897fc...)
 ```
 

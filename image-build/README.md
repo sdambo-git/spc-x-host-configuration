@@ -161,6 +161,8 @@ nvidia-modeset), and `kernel-64k-devel` (headers).
 ### 2b. Push BY IMAGE ID
 
 Pushing by tag has shipped a stale image more than once — push by ID.
+The build needs no authfile (public base); for push/digest add
+`--authfile ~/.docker/config.json` if that's where your quay login lives.
 If the `driver-toolkit-gb300` repo doesn't exist yet, the push auto-creates
 it PRIVATE — flip it to public immediately (same anonymous-pull requirement
 as the node image):
