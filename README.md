@@ -122,6 +122,13 @@ RELEASE_IMAGE="$(oc get clusterversion version -o jsonpath='{.status.desired.ima
 RHCOS_NODE_IMAGE="$(oc adm release info "${RELEASE_IMAGE}" --image-for=rhel-coreos-10)"
 ```
 
+> The variable lives in the **bastion** shell but the build runs on the
+> **workstation** — carry the literal value across (it is just a
+> `quay.io/...@sha256:...` string). An empty `RHCOS_BASE_IMAGE` fails the
+> build at the first dnf transaction. Also verify the RHCOS build you get:
+> its version string (e.g. `10.2.20261118-0`) is the DTK **tag** the GPU
+> operator will later derive from the pivoted nodes.
+
 Build (workstation, ~45-60 min under qemu):
 
 ```bash
