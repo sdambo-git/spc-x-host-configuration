@@ -81,6 +81,37 @@ any operator is configured:
 - **quay.io** account; the repositories `rhcos-gb300-el10nv` and
   `driver-toolkit-gb300` must be **public**.
 
+**Verify the cross-arch emulation before you start** — Phase 0 builds
+`linux/arm64` images; on an x86_64 build host every build fails at the
+first arm64 binary if this is missing. Two checks, both OS-agnostic:
+
+```bash
+# 1. is the kernel handler registered? (the source of truth)
+$ ls /proc/sys/fs/binfmt_misc/ | grep qemu-aarch64
+qemu-aarch64
+
+# 2. does emulation actually work? (the definitive test)
+$ podman run --rm --platform linux/arm64 registry.access.redhat.com/ubi9/ubi-minimal:latest uname -m
+aarch64
+```
+
+If either check fails, install the package and re-register (the mechanism
+is distro-specific):
+
+| Build host OS | Install | Registration |
+|---|---|---|
+| RHEL | `dnf install qemu-user-static` | `systemctl restart systemd-binfmt` (drop-ins in `/usr/lib/binfmt.d/`) |
+| Ubuntu / Debian | `apt install qemu-user-static` | automatic via `update-binfmts` (`/usr/share/binfmts/`) |
+
+Package check: `rpm -q qemu-user-static` (RHEL) / `dpkg -l qemu-user-static`
+(Ubuntu/Debian). On cp-7 the build host is an **Ubuntu 22.04 x86_64**
+bastion running `qemu-user-static 1:6.2+dfsg-2ubuntu6.31` (verified: the
+arm64 `ubi9-minimal` container reports `aarch64`). Note the emulation layer
+comes from the **build host's own archive** — the
+`packages.redhat.com`/`cdn.redhat.com` reachability in the bullet above is
+needed by the **container builds themselves** (they install RHEL/DOCA
+packages under emulation), not by the emulator.
+
 ### 1. Build the node image (`rhcos-gb300-el10nv`)
 
 Resolve the RHCOS base image from the cluster (bastion):
