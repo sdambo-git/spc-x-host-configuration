@@ -1,6 +1,12 @@
-# Driver Toolkit image for RHCOS 10.2.20260922-0 (el10nv, aarch64+64k)
+# Driver Toolkit image for RHCOS 10.2 (el10nv, aarch64+64k)
 # Provides kernel-64k-devel headers and build tools so the NVIDIA GPU
 # operator can compile kernel modules for 6.12.0-265.31.el10nv.aarch64+64k.
+#
+# ⚠️ TAG RULE: tag this image with the RHCOS VERSION of the node-image base
+# you built from — the GPU operator derives the DTK tag from the pivoted
+# node's OS version (cp-7 original: 10.2.20260922-0; the 4.22.25 rebuild:
+# 10.2.20261118-0). Confirm with:
+#   oc get node <worker> -o jsonpath='{.status.nodeInfo.osImage}'
 #
 # Build on an x86_64 host with qemu-user-static and VPN access to
 # packages.redhat.com / cdn.redhat.com:
@@ -8,7 +14,7 @@
 #   podman build --platform linux/arm64 \
 #     --build-arg RH_ORG_ID=11009103 \
 #     --build-arg RH_ACTIVATION_KEY=sdambo \
-#     -t quay.io/sdambo/driver-toolkit-gb300:10.2.20260922-0 \
+#     -t quay.io/sdambo/driver-toolkit-gb300:<base-rhcos-version> \
 #     -f Containerfile.dtk .
 
 FROM registry.access.redhat.com/ubi10/ubi:10.2

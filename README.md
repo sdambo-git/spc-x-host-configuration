@@ -190,23 +190,40 @@ oc debug node/compute-tray-3 -- chroot /host bash -c 'uname -r; rpm -q doca-open
 ### 3. Build the Driver Toolkit (`driver-toolkit-gb300`)
 
 The GPU operator's driver pod compiles the NVIDIA driver on each tray inside
-a Driver Toolkit container. Build the custom one:
+a Driver Toolkit container. Build the custom one on the **build host** (same
+place as the node image — only `Containerfile.dtk` is needed in the context;
+the base is the public `ubi10/ubi:10.2` and the kernel packages come from
+the subscription).
+
+> ⚠️ **The tag must equal the RHCOS version of the base you built the node
+> image from.** After the pivot the GPU operator derives the DTK tag from
+> each node's OS version and requests `driver-toolkit:<that tag>` from the
+> ImageStream — a mismatched tag means the driver pod can never start.
+> cp-7's original build was `10.2.20260922-0`; the 4.22.25 rebuild sits on
+> `10.2.20261118-0`. Confirm from a pivoted node:
+> `oc get node compute-tray-3 -o jsonpath='{.status.nodeInfo.osImage}'`.
 
 ```bash
+DTK_TAG=10.2.20261118-0        # = the RHCOS version of YOUR base
 podman build --platform linux/arm64 \
   --build-arg RH_ORG_ID=<your-org-id> \
   --build-arg RH_ACTIVATION_KEY=<your-key> \
-  -t quay.io/sdambo/driver-toolkit-gb300:10.2.20260922-0 \
+  -t quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG} \
   -f Containerfile.dtk .
 ```
+
+> If the `driver-toolkit-gb300` quay repo doesn't exist yet, the push
+> auto-creates it **PRIVATE** — flip it to public immediately (same
+> anonymous-pull requirement as the node image; see the gotchas in
+> image-build/README.md).
 
 Push **by image ID** (pushing by tag has shipped stale images):
 
 ```bash
-ID=$(podman inspect --format '{{.Id}}' quay.io/sdambo/driver-toolkit-gb300:10.2.20260922-0)
-podman push "$ID" docker://quay.io/sdambo/driver-toolkit-gb300:10.2.20260922-0
-skopeo inspect docker://quay.io/sdambo/driver-toolkit-gb300:10.2.20260922-0 | jq -r .Digest
-# -> sha256:abd897fc... (verified on cp-7)
+ID=$(podman inspect --format '{{.Id}}' quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG})
+podman push "$ID" docker://quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG}
+skopeo inspect docker://quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG} | jq -r .Digest
+# -> the digest of YOUR build (cp-7's original was sha256:abd897fc...)
 ```
 
 Wire the digest into the `openshift/driver-toolkit` ImageStream tag (done
@@ -1347,14 +1364,22 @@ Key settings on this cluster:
 ### Point the operator at the DTK (ImageStream tag)
 
 Before applying the ClusterPolicy, digest-pin the `openshift/driver-toolkit`
-ImageStream tag to the custom DTK image:
+ImageStream tag to the custom DTK image. The **tag must be the one the GPU
+operator derives from the pivoted nodes** (Phase 0, step 3 — cp-7's original
+was `10.2.20260922-0`, the 4.22.25 rebuild is `10.2.20261118-0`), and a
+fresh cluster's stream only ships the stock-RHCOS tags, so the import
+creates it:
 
 ~~~bash
-$ oc import-image driver-toolkit -n openshift --confirm     --from quay.io/sdambo/driver-toolkit-gb300@sha256:<DTK_DIGEST>
+$ DTK_DIGEST="sha256:<literal-from-skopeo-inspect-on-the-build-host>"
+$ oc import-image driver-toolkit:${DTK_TAG} -n openshift --confirm \
+    --from quay.io/sdambo/driver-toolkit-gb300@${DTK_DIGEST}
 ~~~
 
 > Use the digest from `skopeo inspect` (never from `podman inspect`) — see
-> Phase 0, step 3. Verify: `oc get istag driver-toolkit:10.2.20260922-0 -n openshift`
+> Phase 0, step 3. Two shells again: the digest comes from the build host,
+> this runs on the bastion. Verify:
+> `oc get istag driver-toolkit:${DTK_TAG} -n openshift`
 
 ### Verify the ClusterPolicy is ready
 
@@ -1371,6 +1396,9 @@ $ oc get pods -n nvidia-gpu-operator | grep driver
 nvidia-driver-daemonset-10.2.20260922-0-c9mzj   4/4     Running   0          9d
 nvidia-driver-daemonset-10.2.20260922-0-kwnrr   4/4     Running   0          9d
 ~~~
+
+> (cp-7's original output — the daemonset name embeds the DTK tag, so on the
+> 4.22.25 rebuild the pods are named `nvidia-driver-daemonset-10.2.20261118-0-*`.)
 
 > The `4/4` containers per driver pod: nvidia-driver-ctr + nvidia-fs-ctr +
 > nvidia-gdrcopy-ctr + openshift-driver-toolkit-ctr.

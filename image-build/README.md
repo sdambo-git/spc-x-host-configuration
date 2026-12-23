@@ -147,31 +147,42 @@ nvidia-modeset), and `kernel-64k-devel` (headers).
 
     cd <this directory>
 
+    # TAG RULE: the tag MUST equal the RHCOS version of the node-image base
+    # you built from — the GPU operator derives the DTK tag from the pivoted
+    # node's OS version (cp-7 original: 10.2.20260922-0; 4.22.25 rebuild:
+    # 10.2.20261118-0; confirm: oc get node <worker> -o jsonpath='{.status.nodeInfo.osImage}')
+    DTK_TAG=<base-rhcos-version>
     podman build --platform linux/arm64 \
       --build-arg RH_ORG_ID=11009103 \
       --build-arg RH_ACTIVATION_KEY=sdambo \
-      -t quay.io/sdambo/driver-toolkit-gb300:10.2.20260922-0 \
+      -t quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG} \
       -f Containerfile.dtk .
 
 ### 2b. Push BY IMAGE ID
 
-Pushing by tag has shipped a stale image more than once — push by ID:
+Pushing by tag has shipped a stale image more than once — push by ID.
+If the `driver-toolkit-gb300` repo doesn't exist yet, the push auto-creates
+it PRIVATE — flip it to public immediately (same anonymous-pull requirement
+as the node image):
 
-    ID=$(podman inspect --format '{{.Id}}' quay.io/sdambo/driver-toolkit-gb300:10.2.20260922-0)
-    podman push "$ID" docker://quay.io/sdambo/driver-toolkit-gb300:10.2.20260922-0
+    ID=$(podman inspect --format '{{.Id}}' quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG})
+    podman push "$ID" docker://quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG}
 
 ### 2c. Take the digest FROM THE REGISTRY
 
-    skopeo inspect docker://quay.io/sdambo/driver-toolkit-gb300:10.2.20260922-0 | jq -r .Digest
-    # -> sha256:abd897fcb4e7f9ff8471725f5610a3ec0cbd612e17c4f48deaac82e03ce62b64
-    #    (verified working on cp-7)
+    skopeo inspect docker://quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG} | jq -r .Digest
+    # -> the digest of YOUR build (cp-7's original was
+    #    sha256:abd897fcb4e7f9ff8471725f5610a3ec0cbd612e17c4f48deaac82e03ce62b64)
 
 ### 2d. Wire it into the cluster
 
-Digest-pin the `openshift/driver-toolkit` ImageStream tag with the digest,
-apply the GPU operator ClusterPolicy (see the cluster runbook's GPU operator
-section), clear stale `gpu.deploy.driver` node labels, and let the driver
-DaemonSet rebuild the driver (~5-15 min per node).
+Digest-pin the `openshift/driver-toolkit` ImageStream tag with the digest
+(two shells: digest from the build host, import on the bastion):
+`oc import-image driver-toolkit:${DTK_TAG} -n openshift --confirm --from
+quay.io/sdambo/driver-toolkit-gb300@${DTK_DIGEST}` — then apply the GPU
+operator ClusterPolicy (see the cluster runbook's GPU operator section),
+clear stale `gpu.deploy.driver` node labels, and let the driver DaemonSet
+rebuild the driver (~5-15 min per node).
 
 ---
 
