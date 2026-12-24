@@ -5,7 +5,6 @@
 ## Workflow Sections
 
 - [Spectrum-X Host Configuration on OpenShift](#spectrum-x-host-configuration-on-openshift-422)
-  - [Workflow Sections](#workflow-sections)
   - [Environment](#environment)
   - [Pull secrets (quay.io, global cluster, NGC staging)](#pull-secrets-quayio-global-cluster-ngc-staging)
   - [Build the custom node image and Driver Toolkit (Phase 0)](#build-the-custom-node-image-and-driver-toolkit-phase-0)
