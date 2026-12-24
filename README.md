@@ -7,8 +7,8 @@
 - [Spectrum-X Host Configuration on OpenShift](#spectrum-x-host-configuration-on-openshift-422)
   - [Workflow Sections](#workflow-sections)
   - [Environment](#environment)
-  - [Build the custom node image and Driver Toolkit (Phase 0)](#build-the-custom-node-image-and-driver-toolkit-phase-0)
   - [Pull secrets (quay.io, global cluster, NGC staging)](#pull-secrets-quayio-global-cluster-ngc-staging)
+  - [Build the custom node image and Driver Toolkit (Phase 0)](#build-the-custom-node-image-and-driver-toolkit-phase-0)
   - [Set Core User Password for Troubleshooting](#set-core-user-password-for-troubleshooting)
   - [Set Hugepages and IOMMU off](#set-hugepages-and-iommu-off)
   - [NIC Interface Name Template](#nic-interface-name-template)
@@ -53,6 +53,104 @@ means adapting every value below (each is also flagged in its own section):
 | `sdambo-pull-secret` (quay.io robot account) | Pull secrets section, workload DS | your robot account |
 | The `ra2.3` Spectrum-X profile configmap | Spectrum-X Ethernet Profile | obtain the current profile from NVIDIA |
 
+## Pull secrets (quay.io, global cluster, NGC staging)
+
+This cluster needs exactly **two** pull secrets. A third (NGC staging) is
+**conditional** and NOT used on cp-7.
+
+> **Which side uses which credential:** the Phase 0 build/push uses a local
+> `podman login quay.io` on the **build host** (no cluster secret involved);
+> the pivot pulls the public quay repos **anonymously** (that is why they
+> must be public); the cluster secrets below serve the workload DaemonSet
+> (`sdambo-pull-secret`) and all system image pulls (`pull-secret`).
+
+### What cp-7 actually uses
+
+| Secret | Namespace | Authenticates | Used by |
+|---|---|---|---|
+| `sdambo-pull-secret` | `default` | `quay.io` | The workload DaemonSet — pulls the private image `quay.io/redhat_emp1/ecosys-nvidia/nvidia-tools:el9-arm64-0.3.1` (the only workload referencing it) |
+| `pull-secret` | `openshift-config` | `cloud.openshift.com`, `quay.io`, `registry.redhat.io`, `registry.connect.redhat.com` | The global cluster pull secret — all system image pulls (RHCOS layers, operator registry content) |
+
+All NVIDIA operator images (`network-operator`, `spectrum-x-operator`,
+`xplane`, `nvidia/driver`, etc.) pull from the **public** `nvcr.io/nvidia/*`
+registries without authentication — no NGC secret is needed.
+
+### `sdambo-pull-secret` — quay.io (required)
+
+Create it from a quay.io robot account (quay.io → sdambo → Robot Accounts →
+create a robot → copy the token; username format `sdambo+<robotname>`):
+
+```bash
+oc delete secret sdambo-pull-secret -n default --ignore-not-found
+
+oc create secret docker-registry sdambo-pull-secret \
+  -n default \
+  --docker-server=quay.io \
+  --docker-username='sdambo+<robotname>' \
+  --docker-password='<robot-token>'
+```
+
+Or directly from a podman login (no manual token copy):
+
+```bash
+podman login quay.io
+oc create secret docker-registry sdambo-pull-secret \
+  -n default \
+  --from-file=.dockerconfigjson=${XDG_RUNTIME_DIR}/containers/auth.json
+```
+
+> The workload DaemonSet references it **by exact name**
+> (`imagePullSecrets: sdambo-pull-secret`) — keep the name identical. If pods
+> were in `ImagePullBackOff`, delete them to force an immediate re-pull.
+
+### Global `pull-secret` — openshift-config (required)
+
+Comes from [console.redhat.com/openshift/downloads](https://console.redhat.com/openshift/downloads)
+("Pull Secret" download). To restore/update it:
+
+```bash
+oc set data secret/pull-secret -n openshift-config \
+  --from-file=.dockerconfigjson=pull-secret.txt
+```
+
+> ⚠️ **Never `oc delete` the global pull-secret** — overwriting it with wrong
+> or incomplete content breaks cluster-wide image pulls. Always update with
+> `oc set data`.
+
+### NGC staging secret — CONDITIONAL (not used on cp-7)
+
+Only needed when pulling pre-release builds from the private
+`nvcr.io/nvstaging` registry. All cp-7 operator images come from the public
+`nvcr.io/nvidia` registries, so this is skipped. If you ever switch to
+staging builds:
+
+```bash
+oc create namespace nvidia-network-operator
+```
+```bash
+oc create secret docker-registry ngc-staging-secret \
+  -n nvidia-network-operator \
+  --docker-server=nvcr.io \
+  --docker-username='$oauthtoken' \
+  --docker-password='YOUR_NGC_API_KEY'
+```
+> Replace `<YOUR_NGC_API_KEY>` with your NGC personal API key from
+> [https://org.ngc.nvidia.com/setup/api-key](https://org.ngc.nvidia.com/setup/api-key).
+
+Then reference it in the `ofedDriver` spec of `ncp-spectrumx.yaml`:
+
+```yaml
+ofedDriver:
+  repository: nvcr.io/nvstaging/mellanox
+  image: doca-driver
+  version: doca3.4.0-26.04-0.5.3.0-0
+  imagePullSecrets:
+  - ngc-staging-secret
+```
+
+> NOTE: on cp-7 the `ofedDriver` stanza is skipped entirely — MOFED is baked
+> into the custom OS image (`rhcos-gb300-el10nv`), see `image-build/`.
+
 ## Build the custom node image and Driver Toolkit (Phase 0)
 
 Everything in this runbook depends on two custom images — no official
@@ -83,7 +181,8 @@ any operator is configured:
   Keep it in the build directory next to the Containerfile — both
   `--authfile` and the Containerfile's `COPY doca.repo` resolve from there.
 - **Red Hat activation key** with the *RHEL for NVIDIA* subscription.
-- **quay.io** account; the repositories `rhcos-gb300-el10nv` and
+- **quay.io** account ([Pull secrets](#pull-secrets-quayio-global-cluster-ngc-staging));
+  the repositories `rhcos-gb300-el10nv` and
   `driver-toolkit-gb300` must be **public**.
 
 **Verify the cross-arch emulation before you start** — Phase 0 builds
@@ -279,98 +378,6 @@ per node after boot.
 
 Once both images are built and the workers run the custom kernel, continue
 with the operator configuration below.
-
-## Pull secrets (quay.io, global cluster, NGC staging)
-
-This cluster needs exactly **two** pull secrets. A third (NGC staging) is
-**conditional** and NOT used on cp-7.
-
-### What cp-7 actually uses
-
-| Secret | Namespace | Authenticates | Used by |
-|---|---|---|---|
-| `sdambo-pull-secret` | `default` | `quay.io` | The workload DaemonSet — pulls the private image `quay.io/redhat_emp1/ecosys-nvidia/nvidia-tools:el9-arm64-0.3.1` (the only workload referencing it) |
-| `pull-secret` | `openshift-config` | `cloud.openshift.com`, `quay.io`, `registry.redhat.io`, `registry.connect.redhat.com` | The global cluster pull secret — all system image pulls (RHCOS layers, operator registry content) |
-
-All NVIDIA operator images (`network-operator`, `spectrum-x-operator`,
-`xplane`, `nvidia/driver`, etc.) pull from the **public** `nvcr.io/nvidia/*`
-registries without authentication — no NGC secret is needed.
-
-### `sdambo-pull-secret` — quay.io (required)
-
-Create it from a quay.io robot account (quay.io → sdambo → Robot Accounts →
-create a robot → copy the token; username format `sdambo+<robotname>`):
-
-```bash
-oc delete secret sdambo-pull-secret -n default --ignore-not-found
-
-oc create secret docker-registry sdambo-pull-secret \
-  -n default \
-  --docker-server=quay.io \
-  --docker-username='sdambo+<robotname>' \
-  --docker-password='<robot-token>'
-```
-
-Or directly from a podman login (no manual token copy):
-
-```bash
-podman login quay.io
-oc create secret docker-registry sdambo-pull-secret \
-  -n default \
-  --from-file=.dockerconfigjson=${XDG_RUNTIME_DIR}/containers/auth.json
-```
-
-> The workload DaemonSet references it **by exact name**
-> (`imagePullSecrets: sdambo-pull-secret`) — keep the name identical. If pods
-> were in `ImagePullBackOff`, delete them to force an immediate re-pull.
-
-### Global `pull-secret` — openshift-config (required)
-
-Comes from [console.redhat.com/openshift/downloads](https://console.redhat.com/openshift/downloads)
-("Pull Secret" download). To restore/update it:
-
-```bash
-oc set data secret/pull-secret -n openshift-config \
-  --from-file=.dockerconfigjson=pull-secret.txt
-```
-
-> ⚠️ **Never `oc delete` the global pull-secret** — overwriting it with wrong
-> or incomplete content breaks cluster-wide image pulls. Always update with
-> `oc set data`.
-
-### NGC staging secret — CONDITIONAL (not used on cp-7)
-
-Only needed when pulling pre-release builds from the private
-`nvcr.io/nvstaging` registry. All cp-7 operator images come from the public
-`nvcr.io/nvidia` registries, so this is skipped. If you ever switch to
-staging builds:
-
-```bash
-oc create namespace nvidia-network-operator
-```
-```bash
-oc create secret docker-registry ngc-staging-secret \
-  -n nvidia-network-operator \
-  --docker-server=nvcr.io \
-  --docker-username='$oauthtoken' \
-  --docker-password='YOUR_NGC_API_KEY'
-```
-> Replace `<YOUR_NGC_API_KEY>` with your NGC personal API key from
-> [https://org.ngc.nvidia.com/setup/api-key](https://org.ngc.nvidia.com/setup/api-key).
-
-Then reference it in the `ofedDriver` spec of `ncp-spectrumx.yaml`:
-
-```yaml
-ofedDriver:
-  repository: nvcr.io/nvstaging/mellanox
-  image: doca-driver
-  version: doca3.4.0-26.04-0.5.3.0-0
-  imagePullSecrets:
-  - ngc-staging-secret
-```
-
-> NOTE: on cp-7 the `ofedDriver` stanza is skipped entirely — MOFED is baked
-> into the custom OS image (`rhcos-gb300-el10nv`), see `image-build/`.
 
 ## Set Core User Password for Troubleshooting
 
