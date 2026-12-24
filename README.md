@@ -356,6 +356,12 @@ NAME                             IMAGE REFERENCE                                
 driver-toolkit:10.2.20261118-0   quay.io/sdambo/driver-toolkit-gb300@sha256:<your digest>   ...
 ```
 
+> If the import fails with `Import failed (Unauthorized): you may not have
+> access to the container image`, the repo is still **private** — flip it
+> public in quay and re-run the import (it is idempotent). Note that
+> `skopeo inspect` on a logged-in build host is NOT a valid public check —
+> see the gotchas in image-build/README.md for the reliable one.
+
 How the cluster consumes it: once the GPU operator (below) runs with
 `operator.use_ocp_driver_toolkit: true` in the ClusterPolicy, it creates
 the driver DaemonSet with an `openshift-driver-toolkit-ctr` sidecar whose

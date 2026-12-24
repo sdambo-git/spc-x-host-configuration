@@ -236,14 +236,26 @@ Let the driver DaemonSet rebuild the driver (~5-15 min per node).
   the `ovs-doca-3.5` stream repo is version-pinned by its URL.)
 - Keep the quay repositories **public** during build/push/apply. If they must
   be private, mirror the images into the OpenShift internal registry first.
-  A private repo fails the **pivot** with exactly this signature (validated
-  on the fresh-install rebuild): `NodeDegraded`, MCD log
-  `rpm-ostree rebase ... Fetching manifest: ... unauthorized` — the node
-  pulls `osImageURL` anonymously. Newly created quay repos default to
-  PRIVATE, so flip visibility right after the first push. Anonymous check
-  from anywhere: `skopeo inspect docker://quay.io/sdambo/<repo>@<digest>`
-  must work with **no authfile**. The MCD retries the rebase on its own
-  once the image becomes pullable.
+  Newly created quay repos default to **PRIVATE** — flip visibility right
+  after the first push. Two validated failure signatures of forgetting:
+  - the **pivot**: `NodeDegraded`, MCD log `rpm-ostree rebase ...
+    Fetching manifest: ... unauthorized` (the node pulls `osImageURL`
+    anonymously). The MCD retries the rebase on its own once the image
+    becomes pullable.
+  - the **ImageStream import**: `oc import-image` fails with
+    `Import failed (Unauthorized): you may not have access to the
+    container image` — flip the repo and re-run the import (idempotent).
+  ⚠️ Verifying visibility is subtle: `skopeo inspect` without `--authfile`
+  is NOT anonymous — it silently falls back to `~/.docker/config.json` and
+  succeeds for a private repo while you are logged in (this produced a
+  false "public" verdict during the rebuild). The reliable check is a
+  manifest fetch with an anonymous token (200 = public, 401 = private;
+  validated on both cp-7 repos):
+
+        curl -s -o /dev/null -w "%{http_code}\n" \
+          -H "Authorization: Bearer $(curl -s "https://quay.io/v2/auth?service=quay.io&scope=repository:sdambo/<repo>:pull" | jq -r .token)" \
+          -H "Accept: application/vnd.oci.image.manifest.v1+json" \
+          "https://quay.io/v2/sdambo/<repo>/manifests/<digest>"
 
 ## Rebuild checklist (when the kernel or driver version changes)
 
