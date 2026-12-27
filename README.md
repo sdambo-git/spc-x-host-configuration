@@ -210,7 +210,7 @@ Result (verified 2026-12-27):
 ~~~bash
 $ skopeo inspect --authfile ~/.docker/config.json \
     "docker://quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22:4.22.22-x86_64" | jq -r .Digest
-sha256:f9062a30a4645dc5cd67b0a5b618c9a045fd95ebdfa273f7de87a73a41425af9
+sha256:ce10b6b6a5476c014644409f2273489e16123ad57637d65b7466f4cad3b184fd
 ~~~
 
 > ⚠️ The build script prints the **local** manifest digest
@@ -231,7 +231,7 @@ TOKEN=$(curl -s "https://quay.io/v2/auth?service=quay.io&scope=repository:sdambo
 curl -s -o /dev/null -w "%{http_code}\n" \
   -H "Authorization: Bearer ${TOKEN}" \
   -H "Accept: application/vnd.oci.image.manifest.v1+json" \
-  "https://quay.io/v2/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22/manifests/sha256:f9062a30a4645dc5cd67b0a5b618c9a045fd95ebdfa273f7de87a73a41425af9"
+  "https://quay.io/v2/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22/manifests/sha256:ce10b6b6a5476c014644409f2273489e16123ad57637d65b7466f4cad3b184fd"
 ~~~
 
 ### Pivot + doca-init
@@ -247,7 +247,7 @@ kubelet starts):
 ~~~bash
 # regenerate after any rebuild (digest changes!):
 python3 b300-doca-layer/machine-config/generate-machineconfig.py \
-  --image-url "quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22@sha256:f9062a30a4645dc5cd67b0a5b618c9a045fd95ebdfa273f7de87a73a41425af9" \
+  --image-url "quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22@sha256:ce10b6b6a5476c014644409f2273489e16123ad57637d65b7466f4cad3b184fd" \
   --output b300-doca-layer/machine-config/100-doca-ovs-image-layer.yaml
 
 export KUBECONFIG=~/.kube/kubeconfig-b300
