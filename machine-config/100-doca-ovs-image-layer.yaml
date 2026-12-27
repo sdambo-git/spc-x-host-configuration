@@ -7,7 +7,7 @@ metadata:
     machineconfiguration.openshift.io/role: worker
   name: 100-doca-ovs-image-layer
 spec:
-  osImageURL: quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22@sha256:ce10b6b6a5476c014644409f2273489e16123ad57637d65b7466f4cad3b184fd
+  osImageURL: quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-5-0-os-4-22-22@sha256:e06dc0447a2ea41cf32d0f821ebf796f21ab8f5798d42a9912b213e84bb6e7c7
   kernelArguments:
     - default_hugepagesz=2M
     - hugepagesz=2M
