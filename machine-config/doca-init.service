@@ -6,7 +6,7 @@ Requires=openvswitch.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/doca-init.sh
+ExecStart=/usr/local/bin/doca-init.sh
 RemainAfterExit=yes
 StandardOutput=journal
 StandardError=journal

@@ -40,7 +40,7 @@ def build_machineconfig(image_url: str | None, script_uri: str | None, service_c
       version: 3.2.0
     storage:
       files:
-        - path: /usr/bin/doca-init.sh
+        - path: /usr/local/bin/doca-init.sh
           contents:
             source: "{script_uri}"
           mode: 0755
