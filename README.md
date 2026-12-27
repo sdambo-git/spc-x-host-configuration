@@ -93,6 +93,11 @@ oc debug node/dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com -- chroot /host bash -c
 
 ## Gotchas (all hit during the first builds)
 
+- **`/usr/bin` is read-only for day-2 MC updates**: Mark's generator
+  originally wrote `doca-init.sh` to `/usr/bin` — the MCD degraded in a
+  retry loop (`open /usr/bin/.doca-init.shNNN: read-only file system`).
+  The script now lives in `/usr/local/bin` (writable on RHCOS); Ignition
+  files must go to `/etc`, `/var`, or `/usr/local`.
 - **`unbound` dependency**: the current `doca-openvswitch-3.2.2010`
   hard-requires it, and it is in none of EPEL (policy), UBI (only
   `unbound-libs`) or the DOCA repo. The Containerfile adds the CentOS
