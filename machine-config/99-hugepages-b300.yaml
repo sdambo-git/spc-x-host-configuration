@@ -1,0 +1,22 @@
+# Hugepage/IOMMU kernel args for the b300 workers (x86-64).
+# The NVIDIA Spectrum-X reference set for DOCA 3.5 — standalone MC so the
+# kargs layer can be verified on the stock image before the DOCA image
+# pivot rides on top. NO osImageURL here by design.
+#
+# NOTE: when the DOCA image MC (100-doca-ovs-image-layer) is (re-)applied,
+# do NOT duplicate these kernelArguments there — the MCO merges args from
+# all worker MCs and conflicting hugepages values are undefined.
+apiVersion: machineconfiguration.openshift.io/v1
+kind: MachineConfig
+metadata:
+  labels:
+    machineconfiguration.openshift.io/role: worker
+  name: 99-hugepages-b300
+spec:
+  kernelArguments:
+    - default_hugepagesz=2M
+    - hugepagesz=2M
+    - hugepages=0:16384,1:16384
+    - intel_iommu=on
+    - iommu=pt
+    - pci=realloc=on
