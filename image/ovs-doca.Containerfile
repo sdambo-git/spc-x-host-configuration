@@ -55,7 +55,7 @@ RUN mkdir -p /usr/lib/opt && \
     printf '%s\n' 'L+ /opt/mellanox - - - - /usr/lib/opt/mellanox' \
       > /usr/lib/tmpfiles.d/doca-mellanox-opt.conf && \
     sed -i 's|/opt/mellanox|/usr/lib/opt/mellanox|g' /etc/ld.so.conf.d/*.conf 2>/dev/null || true && \
-    for f in /usr/lib/opt/mellanox/collectx/lib/*.so*; do ln -sf "$f" /usr/lib64/; done && \
+    ln -sf /usr/lib/opt/mellanox/collectx/lib/*.so* /usr/lib64/ && \
     ldconfig
 # RUN mkdir -p /etc/modprobe.d/ && echo "blacklist irdma" > /etc/modprobe.d/blacklist-irdma.conf && echo "blacklist ice" > /etc/modprobe.d/blacklist-ice.conf
 
