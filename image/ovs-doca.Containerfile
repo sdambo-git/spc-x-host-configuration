@@ -35,6 +35,17 @@ RUN dnf -y remove openvswitch$openvswitch_version && \
     dnf -y install doca-openvswitch && \
     dnf -y install mft && \
     rm -rf /etc/yum.repos.d/doca.repo /etc/yum.repos.d/cs9-appstream.repo
+
+# RHCOS: /opt is a symlink to /var/opt, and the ostree container commit strips
+# /var — everything DOCA installs under /opt/mellanox would silently vanish at
+# boot. DOCA 3.5's ovs-vswitchd dlopens libclx_api.so.1 from there and dies
+# with "error while loading shared libraries" (wedging the whole kubelet boot
+# chain via br-ex). Relocate to /usr/lib/opt and re-expose at boot via
+# tmpfiles — the GB300-validated recipe.
+RUN mkdir -p /usr/lib/opt && \
+    mv /var/opt/mellanox /usr/lib/opt/ && \
+    printf '%s\n' 'L+ /opt/mellanox - - - - /usr/lib/opt/mellanox' \
+      > /usr/lib/tmpfiles.d/doca-mellanox-opt.conf
 # RUN mkdir -p /etc/modprobe.d/ && echo "blacklist irdma" > /etc/modprobe.d/blacklist-irdma.conf && echo "blacklist ice" > /etc/modprobe.d/blacklist-ice.conf
 
 
