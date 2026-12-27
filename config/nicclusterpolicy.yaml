@@ -1,0 +1,54 @@
+# NicClusterPolicy for the cp-7 Spectrum-X stack
+# Matches the live cluster (verified 2026-12-16).
+#
+# CRITICAL: do NOT add ofedDriver or secondaryNetwork stanzas.
+#   - MOFED is baked into the node OS image (see image-build/) — an
+#     ofedDriver stanza tries to deploy a driver container with no DTK
+#     for the custom el10nv kernel, which fails and blocks everything.
+#   - The SR-IOV helm chart provides the CNI plugins (ovs-cni, rdma-cni).
+#
+# Version alignment: network-operator-v26.7.1 matches the NNO helm chart
+# (26.7.1 from NGC). The xplane image (3.5.0041) is the DOCA version from
+# nvcr.io/nvidia/doca — it programs hardware flows on br-xplane.
+apiVersion: mellanox.com/v1alpha1
+kind: NicClusterPolicy
+metadata:
+  name: nic-cluster-policy
+spec:
+  global:
+    imagePullSecrets:
+      - ngc-secret            # only needed for nvcr.io/nvstaging (pre-release)
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: feature.node.kubernetes.io/pci-15b3.present
+              operator: In
+              values: ["true"]
+  nicConfigurationOperator:
+    operator:
+      image: nic-configuration-operator
+      repository: nvcr.io/nvidia/mellanox
+      version: network-operator-v26.7.1
+    configurationDaemon:
+      image: nic-configuration-operator-daemon
+      repository: nvcr.io/nvidia/mellanox
+      version: network-operator-v26.7.1
+    logLevel: info
+    nicFirmwareStorage:
+      availableStorageSize: 1Gi
+      create: false
+      pvcName: nic-fw-storage-pvc   # from config/nfs-pv-pvc.yaml
+  nvIpam:
+    image: nvidia-k8s-ipam
+    repository: nvcr.io/nvidia/mellanox
+    version: network-operator-v26.7.1
+    enableWebhook: false
+  spectrumXOperator:
+    image: spectrum-x-operator
+    repository: nvcr.io/nvidia/mellanox
+    version: network-operator-v26.7.1
+    xPlane:
+      image: xplane
+      repository: nvcr.io/nvidia/doca
+      version: 3.5.0041

@@ -1,0 +1,11 @@
+# NVIDIA Network Operator values (cp-7 split deployment)
+# All sub-components are disabled - each deploys from its canonical source:
+#   NFD       -> OpenShift NFD operator (OLM)
+#   SR-IOV    -> NVIDIA's sriov-network-operator helm chart
+#   Maintenance -> OLM maintenance operator
+nfd:
+  enabled: false
+sriovNetworkOperator:
+  enabled: false
+maintenanceOperator:
+  enabled: false

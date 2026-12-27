@@ -1,0 +1,12 @@
+apiVersion: machineconfiguration.openshift.io/v1
+kind: MachineConfig
+metadata:
+  labels:
+    machineconfiguration.openshift.io/role: worker
+  name: 99-kernel-args-hugepages
+spec:
+  kernelArguments:
+    - module_blacklist=irdma
+    - default_hugepagesz=2M
+    - hugepagesz=2M
+    - hugepages=0:2048,1:2048

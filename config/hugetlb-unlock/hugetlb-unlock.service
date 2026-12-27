@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep system.slice hugetlb 2M limits unlocked (DPDK/DOCA-OVS watcher)
+# v2: watcher daemon. The v1 oneshot ran too early at boot (before kubelet
+# enables the +hugetlb controller) and failed, letting rsvd.max revert to 0.
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/bash /etc/hugetlb-unlock-watch.sh
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

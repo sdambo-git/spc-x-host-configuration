@@ -1,0 +1,22 @@
+# Selective PCIe ACS policy for GPUDirect RDMA on GB300 + CX8 Data Direct.
+# VERIFIED ON THIS CLUSTER 2026-12-15: both compute-tray-3 and compute-tray-12
+# generate a byte-identical policy via `rdma_topo write-grub-acs -n` (run in the
+# nvidiatools-workload pods) - see acs-policy-generated.txt for the record.
+# Fixes: CX8-DD DMA function and GB300 GPU in different IOMMU groups ->
+#        mlx5dv_reg_dmabuf_mr error 524 (NCCL Data Direct crash).
+# GOTCHA: the pci=config_acs value MUST stay quoted as ONE word or grub
+# truncates at the first ';' and silently drops hugepages/iommu args.
+
+apiVersion: machineconfiguration.openshift.io/v1
+kind: MachineConfig
+metadata:
+  name: 99-worker-acs-gpudirect
+  labels:
+    machineconfiguration.openshift.io/role: worker
+spec:
+  kernelArguments:
+    # Quoted as ONE word: this is what makes the semicolons survive grub parsing.
+    # Verified 2026-11-18 on compute-tray-13 (rpm-ostree kargs, then reboot):
+    # /proc/cmdline kept the full 267-char argument AND all hugepage/iommu args,
+    # and `rdma_topo check` returned 45 OK / 0 FAIL.
+    - 'pci=config_acs="xx111x0@0008:00:00.0;xx110x1@0008:02:00.0;xx101x1@0008:02:03.0;xx111x0@0009:00:00.0;xx110x1@0009:02:00.0;xx101x1@0009:02:01.0;xx111x0@0018:00:00.0;xx110x1@0018:02:00.0;xx101x1@0018:02:03.0;xx111x0@0019:00:00.0;xx110x1@0019:02:00.0;xx101x1@0019:02:01.0"'

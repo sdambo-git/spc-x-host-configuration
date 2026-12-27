@@ -1,0 +1,14 @@
+# MaintenanceOperatorConfig — matches the live cp-7 CR
+# maxNodeMaintenanceTimeSeconds: 3600 (1 hour) — ample for NIC firmware
+# re-applies that take several minutes per NIC.
+# maxParallelOperations/maxUnavailable: 1 — one node in maintenance at a time.
+apiVersion: maintenance.nvidia.com/v1alpha1
+kind: MaintenanceOperatorConfig
+metadata:
+  name: default
+  namespace: nvidia-maintenance-operator
+spec:
+  logLevel: info
+  maxParallelOperations: 1
+  maxNodeMaintenanceTimeSeconds: 3600
+  maxUnavailable: 1

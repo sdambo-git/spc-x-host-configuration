@@ -1,0 +1,50 @@
+# NFD operator install via OLM (redhat-operators catalog).
+# Verified against the live subscription on cp-7 (2026-12-22).
+#
+# - The OperatorGroup in openshift-nfd is named spectrum-x-operators (same
+#   NAME as the maintenance operator's group, different namespace — that is
+#   how cp-7 runs it).
+# - The config stanza pins the OPERATOR pod to the SNO control plane (amd64,
+#   control-plane-7) with master tolerations. The nfd-WORKER pods are not
+#   affected — they run on the arm64 trays via the NodeFeatureDiscovery
+#   instance's workerNodeSelector (config/node-feature-discovery.yaml).
+#   ADAPT the hostname for a different cluster.
+# - installPlanApproval: Manual — approve the install plan after applying
+#   (see the README section).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshift-nfd
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: spectrum-x-operators
+  namespace: openshift-nfd
+spec:
+  targetNamespaces:
+  - openshift-nfd
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: nfd
+  namespace: openshift-nfd
+spec:
+  channel: stable
+  installPlanApproval: Manual
+  name: nfd
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  startingCSV: nfd.4.21.0-202611041433
+  config:
+    nodeSelector:
+      kubernetes.io/arch: amd64
+      kubernetes.io/hostname: control-plane-7
+    tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/master
+        operator: Exists
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/control-plane
+        operator: Exists

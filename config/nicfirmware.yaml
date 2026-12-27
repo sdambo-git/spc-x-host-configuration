@@ -1,0 +1,45 @@
+# NicFirmwareSource + NicFirmwareTemplate — matches the live cp-7 CRs
+# Firmware source for the ConnectX-8 SuperNICs (nicType 1023).
+# Served by the fw-http.service on the bastion (eth1 = 172.16.0.1:8000)
+# from /home/nfs-share/nic-fw-storage — the same NFS share that backs
+# the nic-fw-storage-pvc the NCO mounts at /nic-firmware.
+#
+# PREREQUISITES:
+#   1. Firmware binary in /home/nfs-share/nic-fw-storage/ on the bastion
+#   2. fw-http.service running on the bastion (systemd unit serving
+#      the NFS share on port 8000, bound to 172.16.0.1)
+#   3. nic-fw-storage-pvc bound (config/nfs-pv-pvc.yaml)
+#
+# The NicFirmwareTemplate is the MISSING LINK: it links all ConnectX-8
+# (nicType 1023) devices to the firmware source. Without it the
+# nicdevices keep an empty firmware spec and the NCO only reports
+# "Device firmware spec is empty, cannot update firmware" — nothing
+# ever flashes.
+#
+# GOTCHA: the fw-http docroot dir must be chown 65532:0 (not root:root)
+# or the NicFirmwareSource provisioning fails with permission errors.
+#
+# GOTCHA: the NCO uses the Maintenance Operator to flash — expect a
+# cordon/drain/maintenance cycle per node during the update (reboot
+# required to activate the new firmware).
+---
+apiVersion: configuration.net.nvidia.com/v1alpha1
+kind: NicFirmwareSource
+metadata:
+  name: gb300-connectx8-40-50-1002
+  namespace: nvidia-network-operator
+spec:
+  binUrlSources:
+    - http://172.16.0.1:8000/fw-ConnectX8-rel-40_50_1002-900-9X86E-00CX-ST0_Ax-UEFI-14.43.10-FlexBoot-3.9.101.signed.bin.zip
+---
+apiVersion: configuration.net.nvidia.com/v1alpha1
+kind: NicFirmwareTemplate
+metadata:
+  name: gb300-connectx8-fw
+  namespace: nvidia-network-operator
+spec:
+  nicSelector:
+    nicType: "1023"             # ConnectX-8 SuperNIC for GB300
+  template:
+    nicFirmwareSourceRef: gb300-connectx8-40-50-1002
+    updatePolicy: Update
