@@ -1,13 +1,22 @@
-# Spectrum-X Host Configuration on OpenShift 4.22
+# Spectrum-X Host Configuration on OpenShift 4.22 — B300 (x86-64)
 
-**Goal**: The goal of this document is to document the configuration steps to make OpenShift worker nodes configured for Spectrum-X Multi Plane.
+**Goal**: The goal of this document is to document the configuration steps to make OpenShift worker nodes configured for Spectrum-X Multi Plane — this branch adapts the GB300 runbook for the **b300 cluster** (DGX B300, x86-64).
+
+> **Branch note** (`RA-v2.3.2_B300`): the image-build flow below is
+> b300-specific and verified against the live cluster. The operator
+> sections further down are inherited from the GB300 as-built (branch
+> `RA-v2.3.2_GB300`) and get adapted as the b300 work proceeds — the
+> biggest deltas: x86-64 native builds, **no kernel swap** (stock
+> `5.14.0-687.65.1.el9_8` + in-tree mlx5 stay), **no MOFED kmods**
+> (userspace-only DOCA layer), and Mark's `doca-init.service` replaces
+> the `mc-ovs-doca-init` MachineConfig.
 
 ## Workflow Sections
 
-- [Spectrum-X Host Configuration on OpenShift](#spectrum-x-host-configuration-on-openshift-422)
+- [Spectrum-X Host Configuration on OpenShift](#spectrum-x-host-configuration-on-openshift-422--b300-x86-64)
   - [Environment](#environment)
   - [Pull secrets (quay.io, global cluster, NGC staging)](#pull-secrets-quayio-global-cluster-ngc-staging)
-  - [Build the custom node image and Driver Toolkit (Phase 0)](#build-the-custom-node-image-and-driver-toolkit-phase-0)
+  - [Build the DOCA-OVS layered RHCOS image (Phase 0)](#build-the-doca-ovs-layered-rhcos-image-phase-0)
   - [Set Core User Password for Troubleshooting](#set-core-user-password-for-troubleshooting)
   - [Set Hugepages and IOMMU off](#set-hugepages-and-iommu-off)
   - [NIC Interface Name Template](#nic-interface-name-template)
@@ -30,27 +39,25 @@
 
 ## Environment
 
-The host environment for this document was a 3 node cluster where the control plane was SNO and the two worker nodes were GB300 running OpenShift 4.22 .The NFD, SR-IOV, NVIDIA Network operator (The SRIOV and NVIDIA network operator installed are NVIDIA's ones because sriov searches the nvida NNO), NVIDIA Maintenance and NVIDIA GPU operators were all installed but need to be configured.
+A 5-node cluster: **3 control-plane nodes + 2 DGX B300 workers**, x86-64,
+OpenShift **4.22.22**. The workers run **stock RHCOS 9.8.20261103-0
+(Plow)** with kernel `5.14.0-687.65.1.el9_8.x86_64`, ConnectX-8
+(dual-PF) + ConnectX-7 NICs. The stock kernel stays — the Spectrum-X
+DOCA-OVS layer is **userspace-only** (see Phase 0).
 
 <img src="spx_multi.png" style="width: 1000px;" border=0/>
 
-### Before you start: cp-7-specific values to adapt
+### Before you start: b300-specific values
 
-This runbook is the as-built record of cp-7. Reusing it on new hardware
-means adapting every value below (each is also flagged in its own section):
-
-| Value | Where it appears | How to adapt |
+| Value | Where it appears | Notes |
 |---|---|---|
-| Node names `compute-tray-3` / `compute-tray-12`, SNO `control-plane-7` | CIDR pool `staticAllocations`, workload DS affinity, NFD/GPU operator subscription `config`, examples | your node names |
-| Rail PF PCI addresses (`0000:03`, `0002:03`, `0010:03`, `0012:03`, both `.0`/`.1` planes) | `NicInterfaceNameTemplate.railPciAddresses`, `NicConfigurationTemplate.nicSelector.pciAddresses` | verify per tray with `lspci -d 15b3:` — do not reuse blindly |
-| ACS BDFs (`0008`/`0009`/`0018`/`0019` root ports + DSPs) | `config/mc-acs-gpudirect.yaml` | regenerate on your trays: `rdma_topo write-grub-acs -n` from a workload pod |
-| Bastion `172.16.0.1` (eth1) + port 8000 (`fw-http.service`) | firmware source URL, NFS PV, peermem distribution | your bastion address |
-| Rail CIDRs `172.24.{0,64,128,192}.0/24` (/31 per node) | `config/cidrpools.yaml` | your rail subnets |
-| Kernel `6.12.0-265.31.el10nv.aarch64+64k` | hugepages MC, DTK build, `peermem-load-host.sh` (hard-checks it) | whatever your Phase 0 image produces |
-| Pinned versions: OCP 4.22.16, GPU driver `620.70.10`, GPU operator `v26.7.3`, NNO/SR-IOV `26.7.1`, NIC FW `40.50.1002`, gds `2.29.4` | Phase 0, subscriptions, ClusterPolicy, firmware | verify a mutually compatible set with NVIDIA |
-| Images `quay.io/sdambo/rhcos-gb300-el10nv`, `quay.io/sdambo/driver-toolkit-gb300` (+ digests) | Phase 0 build/push, DTK ImageStream pin | your registry and digests |
-| `sdambo-pull-secret` (quay.io robot account) | Pull secrets section, workload DS | your robot account |
-| The `ra2.3` Spectrum-X profile configmap | Spectrum-X Ethernet Profile | obtain the current profile from NVIDIA |
+| kubeconfig | `~/.kube/kubeconfig-b300` (laptop) | all `oc` steps below |
+| Workers | `dgx-b300-1/2.bmas-001.lab.rdu2.dc.redhat.com` | |
+| Base image | `ocp-v4.0-art-dev@sha256:43f5fc72…` | re-resolve from `oc get mcp worker` → rendered MC `osImageURL` after any OCP upgrade |
+| In-box OVS package | `openvswitch3.5-3.5.2-72.el9fdp.3` | the one the layer removes (`openvswitch_version=3.5`) |
+| DOCA | `3.2.2` from the public linux.mellanox.com rhel9/x86_64 repo | |
+| Layered image | `quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22:4.22.22-x86_64` | |
+| **Pivot digest** | `sha256:f9062a30…` | **from the registry** (`skopeo inspect`), NOT the `podman inspect` value the build script prints |
 
 ## Pull secrets (quay.io, global cluster, NGC staging)
 
@@ -150,239 +157,126 @@ ofedDriver:
 > NOTE: on cp-7 the `ofedDriver` stanza is skipped entirely — MOFED is baked
 > into the custom OS image (`rhcos-gb300-el10nv`), see `image-build/`.
 
-## Build the custom node image and Driver Toolkit (Phase 0)
+## Build the DOCA-OVS layered RHCOS image (Phase 0)
 
-Everything in this runbook depends on two custom images — no official
-equivalents exist for the Red Hat for NVIDIA (el10nv) 64K kernel on GB300
-(aarch64). **This is the first step after the cluster is installed**, before
-any operator is configured:
+The b300 workers keep the **stock RHCOS 9.8 kernel** — this is a
+userspace-only layer (the approach from
+[MarkBramnik/ovs-doca-hardware-offloading](https://github.com/MarkBramnik/ovs-doca-hardware-offloading/tree/mark/spectrum-x/src/doca-layer),
+vendored under [b300-doca-layer/](b300-doca-layer/)):
+`rpm-ostree override replace` swaps `libibverbs`/`rdma-core` for DOCA's,
+and `doca-openvswitch` (3.2.2) replaces the in-box `openvswitch3.5`.
+No kernel swap, no MOFED kmods — and because the target is x86-64, the
+build runs **natively** (the GB300 arm64/qemu requirements do not apply).
 
-| Image | Purpose |
-|---|---|
-| **`quay.io/sdambo/rhcos-gb300-el10nv`** | RHCOS 10.2 node image with the el10nv 64K kernel (`6.12.0-265.31.el10nv.aarch64+64k`) + MOFED + OVS-DOCA userspace. The worker pool pivots onto it via a MachineConfig `osImageURL`. The GPU driver is NOT in this image. |
-| **`quay.io/sdambo/driver-toolkit-gb300`** | Custom Driver Toolkit with the el10nv `kernel-64k-devel` headers + build tools. The GPU operator compiles the NVIDIA driver (620.70.10) on each tray inside it. |
+### Prerequisites
 
-> The kernel must match **exactly** between the two images. If you change
-> one, change both. Full details, gotchas and a rebuild checklist live in
-> [image-build/README.md](image-build/README.md); the build files are in
-> [image-build/](image-build/) (`Containerfile`, `Containerfile.dtk`,
-> `doca.repo`).
+- Build host: x86_64 with `podman` — native build, no emulation needed.
+- The cluster pull secret (base image pull):
+  `oc extract secret/pull-secret -n openshift-config --keys=.dockerconfigjson --to=- > pull-secret-b300.json`
+- A quay.io login for the push — pass `--quay-user` /
+  `--quay-password-file` to the build script. Do **not** rely on Mark's
+  committed `credentials.properties` (it points at his account).
 
-### 0. Prerequisites
+### Build
 
-- **Build host**: x86_64 workstation with `podman >= 4.9` and
-  `qemu-user-static` (ARM64 emulation), reaching `packages.redhat.com` +
-  `cdn.redhat.com`.
-- **cluster-pull-secret.json** — pull access to `quay.io/openshift-release-dev`.
-  **Not committed to this repo.** On a fresh install, extract it from the
-  cluster (run on the bastion):
-  `oc extract secret/pull-secret -n openshift-config --keys=.dockerconfigjson --to=- > cluster-pull-secret.json`.
-  Keep it in the build directory next to the Containerfile — both
-  `--authfile` and the Containerfile's `COPY doca.repo` resolve from there.
-- **Red Hat activation key** with the *RHEL for NVIDIA* subscription.
-- **quay.io** account ([Pull secrets](#pull-secrets-quayio-global-cluster-ngc-staging));
-  the repositories `rhcos-gb300-el10nv` and
-  `driver-toolkit-gb300` must be **public**.
+All cluster-specific values live in
+`b300-doca-layer/image/doca_3_2_2_os_4_22_22.properties` — every value
+verified against this cluster (base = the workers' current `osImageURL`
+digest, `openvswitch3.5` suffix, DOCA 3.2.2/rhel9 repo alive with
+packages newer than in-box):
 
-**Verify the cross-arch emulation before you start** — Phase 0 builds
-`linux/arm64` images; on an x86_64 build host every build fails at the
-first arm64 binary if this is missing. Two checks, both OS-agnostic:
+~~~bash
+cd b300-doca-layer/image
+python3 build_doca_image.py \
+  --properties doca_3_2_2_os_4_22_22.properties \
+  --pull-secret-file pull-secret-b300.json \
+  --quay-user sdambo --quay-password-file quay-token.txt
+~~~
 
-```bash
-# 1. is the kernel handler registered? (the source of truth)
-$ ls /proc/sys/fs/binfmt_misc/ | grep qemu-aarch64
-qemu-aarch64
+Result (verified 2026-12-27):
+`quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22:4.22.22-x86_64`
 
-# 2. does emulation actually work? (the definitive test)
-$ podman run --rm --platform linux/arm64 registry.access.redhat.com/ubi9/ubi-minimal:latest uname -m
-aarch64
-```
+> ⚠️ **GOTCHA (hit on the first build attempt):** the current
+> `doca-openvswitch-3.2.2010-1.el9` hard-requires `unbound`, which is
+> in none of the enabled repos — not EPEL (policy: no RHEL duplicates),
+> not UBI (only `unbound-libs`), not the DOCA repo. Our vendored
+> `ovs-doca.Containerfile` adds the CentOS Stream 9 AppStream repo for
+> it (removed again in the cleanup step). Same repo-drift class as the
+> GB300 `doca-mofed` incident — NVIDIA rebuilt the package under a
+> stable version string with new dependencies.
 
-If either check fails, install the package and re-register (the mechanism
-is distro-specific):
+### Take the digest FROM THE REGISTRY
 
-| Build host OS | Install | Registration |
-|---|---|---|
-| RHEL | `dnf install qemu-user-static` | `systemctl restart systemd-binfmt` (drop-ins in `/usr/lib/binfmt.d/`) |
-| Ubuntu / Debian | `apt install qemu-user-static` | automatic via `update-binfmts` (`/usr/share/binfmts/`) |
+~~~bash
+$ skopeo inspect --authfile ~/.docker/config.json \
+    "docker://quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22:4.22.22-x86_64" | jq -r .Digest
+sha256:f9062a30a4645dc5cd67b0a5b618c9a045fd95ebdfa273f7de87a73a41425af9
+~~~
 
-Package check: `rpm -q qemu-user-static` (RHEL) / `dpkg -l qemu-user-static`
-(Ubuntu/Debian). On cp-7 the build host is an **Ubuntu 22.04 x86_64**
-bastion running `qemu-user-static 1:6.2+dfsg-2ubuntu6.31` (verified: the
-arm64 `ubi9-minimal` container reports `aarch64`). Note the emulation layer
-comes from the **build host's own archive** — the
-`packages.redhat.com`/`cdn.redhat.com` reachability in the bullet above is
-needed by the **container builds themselves** (they install RHEL/DOCA
-packages under emulation), not by the emulator.
+> ⚠️ The build script prints the **local** manifest digest
+> (`sha256:3a90509f…` on this build) — quay recompresses on push and
+> the registry digest **differs**. The pivot must pin the registry
+> value (`sha256:f9062a30…`). Same lesson as the GB300 build: never
+> trust `podman inspect` for the pivot reference.
 
-### 1. Build the node image (`rhcos-gb300-el10nv`)
+### Make the quay repo PUBLIC (before pivoting)
 
-Resolve the RHCOS base image from the cluster (bastion):
+The push auto-creates the repo **PRIVATE**. In the quay UI:
+`sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22` → Settings →
+Make Public. Then verify with the anonymous-token manifest fetch
+(HTTP 200 = public, 401 = still private):
 
-```bash
-export KUBECONFIG=~/workspaces/spectrumx/kubeconfig-cp-7
-RELEASE_IMAGE="$(oc get clusterversion version -o jsonpath='{.status.desired.image}')"
-RHCOS_NODE_IMAGE="$(oc adm release info "${RELEASE_IMAGE}" --image-for=rhel-coreos-10)"
-```
+~~~bash
+TOKEN=$(curl -s "https://quay.io/v2/auth?service=quay.io&scope=repository:sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22:pull" | jq -r .token)
+curl -s -o /dev/null -w "%{http_code}\n" \
+  -H "Authorization: Bearer ${TOKEN}" \
+  -H "Accept: application/vnd.oci.image.manifest.v1+json" \
+  "https://quay.io/v2/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22/manifests/sha256:f9062a30a4645dc5cd67b0a5b618c9a045fd95ebdfa273f7de87a73a41425af9"
+~~~
 
-> The variable lives in the **bastion** shell but the build runs on the
-> **workstation** — carry the literal value across (it is just a
-> `quay.io/...@sha256:...` string). An empty `RHCOS_BASE_IMAGE` fails the
-> build at the first dnf transaction. Also verify the RHCOS build you get:
-> its version string (e.g. `10.2.20261118-0`) is the DTK **tag** the GPU
-> operator will later derive from the pivoted nodes.
+### Pivot + doca-init
 
-Build (workstation, ~45-60 min under qemu):
+The pivot MachineConfig is generated (and committed for the record) at
+`b300-doca-layer/machine-config/100-doca-ovs-image-layer.yaml` —
+`osImageURL` pinned to the registry digest, with `doca-init.sh` +
+`doca-init.service` embedded via Ignition (converges
+`hw-offload=true`, `doca-init=true`, `hw-offload-ct-size=0`,
+`max-idle=300000`, `doca-eswitch-max=8` and restarts openvswitch before
+kubelet starts):
 
-```bash
-cd image-build
-IMAGE_TAG="quay.io/sdambo/rhcos-gb300-el10nv:4.22.16-rhcos10.2-el10nv-doca-arm64"
+~~~bash
+# regenerate after any rebuild (digest changes!):
+python3 b300-doca-layer/machine-config/generate-machineconfig.py \
+  --image-url "quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22@sha256:f9062a30a4645dc5cd67b0a5b618c9a045fd95ebdfa273f7de87a73a41425af9" \
+  --output b300-doca-layer/machine-config/100-doca-ovs-image-layer.yaml
 
-podman build --platform linux/arm64 \
-  --authfile cluster-pull-secret.json \
-  --build-arg "RHCOS_BASE_IMAGE=${RHCOS_NODE_IMAGE}" \
-  --build-arg "RH_ORG_ID=<your-org-id>" \
-  --build-arg "RH_ACTIVATION_KEY=<your-key>" \
-  --tag "${IMAGE_TAG}" \
-  --file Containerfile .
-```
+export KUBECONFIG=~/.kube/kubeconfig-b300
+oc apply -f b300-doca-layer/machine-config/100-doca-ovs-image-layer.yaml
+oc get mcp worker       # wait for UPDATED=True — workers pivot + reboot one at a time
+~~~
 
-Publish and take the digest **from the registry** (never from podman):
+> ⚠️ `doca-eswitch-max=8` is hardcoded in `doca-init.sh` (Mark's
+> 8-rail Spectrum-X assumption) — verify it matches the b300's CX-8
+> topology before applying.
 
-```bash
-podman push "${IMAGE_TAG}"
-skopeo inspect "docker://${IMAGE_TAG}" | jq -r '.Digest'
-# -> sha256:d8e1a7cc... (verified on cp-7)
-```
+### Verify on a worker
 
-### 2. Pivot the workers onto the image
+~~~bash
+$ oc debug node/dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com -- chroot /host bash -c \
+    'ovs-vsctl get Open_vSwitch . other_config; rpm -q doca-openvswitch'
+{doca-init="true", doca-eswitch-max="8", hw-offload="true", hw-offload-ct-size="0", max-idle="300000"}
+doca-openvswitch-3.2.2010-1.el9.x86_64
+~~~
 
-The pivot MachineConfig is **`image-build/worker-machineconfig.yaml`**
-(`os-layer-gb300-rh4nv`): `osImageURL` + the IOMMU kernel arguments. The
-digest in the file is the original cp-7 build (deleted from quay) — swap in
-the digest of YOUR build. **Two shells are involved** (same split as the
-base image): take the digest on the build host where you pushed, apply on
-the bastion where the kubeconfig lives — carry the literal across:
+---
 
-```bash
-# ---- build host (where you ran podman push) ----
-NEW_DIGEST="$(skopeo inspect "docker://${IMAGE_TAG}" | jq -r .Digest)"
-echo "${NEW_DIGEST}"                     # copy this literal value
-
-# ---- bastion ----
-export KUBECONFIG=~/workspaces/spectrumx/kubeconfig-cp-7
-cd ~/workspaces/spectrumx/gb300-rhcos    # the file also lives here
-NEW_DIGEST="sha256:<paste-the-literal>"  # different shell — NOT ${NEW_DIGEST}
-sed "s|@sha256:[0-9a-f]*|@${NEW_DIGEST}|" worker-machineconfig.yaml | oc apply -f -
-oc get mcp worker          # wait for UPDATED=True (~30-45 min, one node at a time)
-```
-
-Verify on a node:
-
-```bash
-oc debug node/compute-tray-3 -- chroot /host bash -c 'uname -r; rpm -q doca-openvswitch'
-# 6.12.0-265.31.el10nv.aarch64+64k + doca-openvswitch RPM
-# No nvidia packages: the driver comes from the GPU operator.
-```
-
-### 3. Build the Driver Toolkit (`driver-toolkit-gb300`)
-
-The GPU operator's driver pod compiles the NVIDIA driver on each tray inside
-a Driver Toolkit container. Build the custom one on the **build host** (same
-place as the node image — only `Containerfile.dtk` is needed in the context;
-the base is the public `ubi10/ubi:10.2` and the kernel packages come from
-the subscription). It does not depend on the cluster state, so you can
-build it while the workers are still pivoting.
-
-> ⚠️ **The tag must equal the RHCOS version of the base you built the node
-> image from.** After the pivot the GPU operator derives the DTK tag from
-> each node's OS version and requests `driver-toolkit:<that tag>` from the
-> ImageStream — a mismatched tag means the driver pod can never start.
-> cp-7's original build was `10.2.20260922-0`; the 4.22.25 rebuild sits on
-> `10.2.20261118-0`. Confirm from a pivoted node:
-> `oc get node compute-tray-3 -o jsonpath='{.status.nodeInfo.osImage}'`.
-
-```bash
-DTK_TAG=10.2.20261118-0        # = the RHCOS version of YOUR base
-podman build --platform linux/arm64 \
-  --build-arg RH_ORG_ID=<your-org-id> \
-  --build-arg RH_ACTIVATION_KEY=<your-key> \
-  -t quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG} \
-  -f Containerfile.dtk .
-```
-
-> If the `driver-toolkit-gb300` quay repo doesn't exist yet, the push
-> auto-creates it **PRIVATE** — flip it to public immediately (same
-> anonymous-pull requirement as the node image; see the gotchas in
-> image-build/README.md).
-
-Push **by image ID** (pushing by tag has shipped stale images). The build
-itself needs no authfile; for the push and the digest, add
-`--authfile ~/.docker/config.json` if that's where your quay login lives
-(podman/skopeo fall back to it, but explicit is deterministic):
-
-```bash
-ID=$(podman inspect --format '{{.Id}}' quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG})
-podman push --authfile ~/.docker/config.json "$ID" docker://quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG}
-skopeo inspect --authfile ~/.docker/config.json docker://quay.io/sdambo/driver-toolkit-gb300:${DTK_TAG} | jq -r .Digest
-# -> the digest of YOUR build (cp-7's original was sha256:abd897fc...)
-```
-
-> ⚠️ **DTK gotchas** (all hit on cp-7 — details in image-build/README.md):
-> the kernel-RPM self-link bug (`ln: File exists`), `ln -sfn` vs `ln -sf`,
-> vmlinuz validation by dtk-build-driver, and missing `video.ko` from
-> `kernel-64k-modules` if only devel is installed.
-
-### 4. Wire the Driver Toolkit into the cluster
-
-This is independent of the GPU operator — do it as soon as the DTK is
-pushed; the operator (installed later) only **consumes** the tag. Two
-shells again: the digest comes from the build host, the import runs on the
-**bastion**:
-
-```bash
-# bastion
-DTK_TAG=10.2.20261118-0              # = the RHCOS version of your base
-DTK_DIGEST="sha256:<literal-from-skopeo-inspect>"
-oc import-image driver-toolkit:${DTK_TAG} -n openshift --confirm \
-  --from quay.io/sdambo/driver-toolkit-gb300@${DTK_DIGEST}
-```
-
-Verify the tag exists and points at your digest:
-
-```bash
-$ oc get istag driver-toolkit:${DTK_TAG} -n openshift
-NAME                             IMAGE REFERENCE                                          UPDATED
-driver-toolkit:10.2.20261118-0   quay.io/sdambo/driver-toolkit-gb300@sha256:<your digest>   ...
-```
-
-> If the import fails with `Import failed (Unauthorized): you may not have
-> access to the container image`, the repo is still **private** — flip it
-> public in quay and re-run the import (it is idempotent). Note that
-> `skopeo inspect` on a logged-in build host is NOT a valid public check —
-> see the gotchas in image-build/README.md for the reliable one.
-
-How the cluster consumes it: once the GPU operator (below) runs with
-`operator.use_ocp_driver_toolkit: true` in the ClusterPolicy, it creates
-the driver DaemonSet with an `openshift-driver-toolkit-ctr` sidecar whose
-image resolves to `driver-toolkit:${DTK_TAG}` — the tag it derives from
-each node's OS version (that is why the tag must match the pivoted nodes).
-The NVIDIA driver (620.70.10) compiles inside that container, ~5-15 min
-per node after boot.
-
-> ⚠️ **If the trays previously ran a driver-in-OS image**, or you re-pin
-> the DTK while the operator is already running: the nodes keep a stale
-> `nvidia.com/gpu.deploy.driver` label and the driver pod never
-> schedules. Reset it:
->
-> ```bash
-> for n in compute-tray-3 compute-tray-12; do
->   oc label node $n nvidia.com/gpu.deploy.driver=true --overwrite
-> done
-> ```
-
-Once both images are built and the workers run the custom kernel, continue
-with the operator configuration below.
+> **Everything below this line is inherited from the GB300 runbook**
+> (branch `RA-v2.3.2_GB300`) and has NOT been executed on the b300
+> cluster yet — adapt each section as the work proceeds. Key deltas to
+> watch: x86-64 (no arm64/qemu), stock kernel (no el10nv/hugepage-64K
+> story unless it resurfaces), no MOFED kmods baked in (peermem/
+> ofedDriver sections may not apply), and `doca-init.service` replaces
+> the `mc-ovs-doca-init` MachineConfig.
 
 ## Set Core User Password for Troubleshooting
 

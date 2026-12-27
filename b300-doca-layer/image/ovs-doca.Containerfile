@@ -12,6 +12,18 @@ EOF
 # Add EPEL repository
 RUN  dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-$epel_version.noarch.rpm
 
+# Add CentOS Stream AppStream for RHEL deps that are absent from EPEL/DOCA
+# and not shipped in the RHCOS base. Required since doca-openvswitch
+# >= 3.2.2010 hard-requires `unbound` (not in UBI, not in EPEL by policy,
+# not in the DOCA repo). Removed again in the cleanup step below.
+RUN <<EOF cat > /etc/yum.repos.d/cs9-appstream.repo
+[cs9-appstream]
+name=CentOS Stream AppStream (unbound for doca-openvswitch)
+baseurl=https://mirror.stream.centos.org/$rhel_version-stream/AppStream/$arch/os/
+enabled=1
+gpgcheck=0
+EOF
+
 # Create this directory otherwise the doca will fail halfway through
 RUN mkdir -p /var/opt
 RUN rpm-ostree override replace libibverbs rdma-core --experimental --from repo='doca'
@@ -22,7 +34,7 @@ RUN rpm-ostree override replace libibverbs rdma-core --experimental --from repo=
 RUN dnf -y remove openvswitch$openvswitch_version && \
     dnf -y install doca-openvswitch && \
     dnf -y install mft && \
-    rm -rf /etc/yum.repos.d/doca.repo
+    rm -rf /etc/yum.repos.d/doca.repo /etc/yum.repos.d/cs9-appstream.repo
 # RUN mkdir -p /etc/modprobe.d/ && echo "blacklist irdma" > /etc/modprobe.d/blacklist-irdma.conf && echo "blacklist ice" > /etc/modprobe.d/blacklist-ice.conf
 
 
