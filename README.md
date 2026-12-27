@@ -56,8 +56,8 @@ DOCA-OVS layer is **userspace-only** (see Phase 0).
 | Workers | `dgx-b300-1/2.bmas-001.lab.rdu2.dc.redhat.com` | |
 | Base image | `ocp-v4.0-art-dev@sha256:43f5fc72…` | re-resolve from `oc get mcp worker` → rendered MC `osImageURL` after any OCP upgrade |
 | In-box OVS package | `openvswitch3.5-3.5.2-72.el9fdp.3` | the one the layer removes (`openvswitch_version=3.5`) |
-| DOCA | `3.2.2` from the public linux.mellanox.com rhel9/x86_64 repo | |
-| Layered image | `quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22:4.22.22-x86_64` | |
+| DOCA | `3.5.0` from the public linux.mellanox.com rhel9/x86_64 repo | |
+| Layered image | `quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-5-0-os-4-22-22:4.22.22-x86_64` | |
 | **Pivot digest** | `sha256:f9062a30…` | **from the registry** (`skopeo inspect`), NOT the `podman inspect` value the build script prints |
 
 ## Pull secrets (quay.io, global cluster, NGC staging)
@@ -124,7 +124,7 @@ oc set data secret/pull-secret -n openshift-config \
 > or incomplete content breaks cluster-wide image pulls. Always update with
 > `oc set data`.
 
-### NGC staging secret — CONDITIONAL
+### NGC staging secret — CONDITIONAL (not used on cp-7)
 
 Only needed when pulling pre-release builds from the private
 `nvcr.io/nvstaging` registry. All cp-7 operator images come from the public
@@ -162,7 +162,7 @@ ofedDriver:
 Userspace-only DOCA-OVS layer for the b300 workers (DGX B300, OCP 4.22.22,
 stock RHCOS 9.8 kernel). Build files: `image/`, deploy files:
 `machine-config/`. Cluster-specific values:
-`image/doca_3_2_2_os_4_22_22.properties`.
+`image/doca_3_5_0_os_4_22_22.properties`.
 
 ### 1. Build + push
 
@@ -171,7 +171,7 @@ export KUBECONFIG=~/.kube/kubeconfig-b300
 oc extract secret/pull-secret -n openshift-config --keys=.dockerconfigjson --to=- > ~/.kube/pull-secret-b300.json
 
 python3 image/build_doca_image.py \
-  --properties image/doca_3_2_2_os_4_22_22.properties \
+  --properties image/doca_3_5_0_os_4_22_22.properties \
   --pull-secret-file ~/.kube/pull-secret-b300.json \
   --quay-user sdambo --quay-password-file ~/.kube/quay-token.txt
 ```
@@ -183,7 +183,7 @@ registry digest differs. Always:
 
 ```bash
 skopeo inspect --authfile ~/.docker/config.json \
-  "docker://quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22:4.22.22-x86_64" | jq -r .Digest
+  "docker://quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-5-0-os-4-22-22:4.22.22-x86_64" | jq -r .Digest
 ```
 
 ### 3. Make the quay repo public
@@ -192,11 +192,11 @@ Quay UI → repo → Settings → Make Public (the push auto-creates it
 private; the node pulls `osImageURL` anonymously). Verify:
 
 ```bash
-TOKEN=$(curl -s "https://quay.io/v2/auth?service=quay.io&scope=repository:sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22:pull" | jq -r .token)
+TOKEN=$(curl -s "https://quay.io/v2/auth?service=quay.io&scope=repository:sdambo/ovs-doca/custom-coreos-image-doca-3-5-0-os-4-22-22:pull" | jq -r .token)
 curl -s -o /dev/null -w "%{http_code}\n" \
   -H "Authorization: Bearer ${TOKEN}" \
   -H "Accept: application/vnd.oci.image.manifest.v1+json" \
-  "https://quay.io/v2/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22/manifests/<digest>"
+  "https://quay.io/v2/sdambo/ovs-doca/custom-coreos-image-doca-3-5-0-os-4-22-22/manifests/<digest>"
 # 200 = public
 ```
 
@@ -209,7 +209,7 @@ hugepages MC is needed.
 
 ```bash
 python3 machine-config/generate-machineconfig.py \
-  --image-url "quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22@sha256:<digest>" \
+  --image-url "quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-5-0-os-4-22-22@sha256:<digest>" \
   --output machine-config/100-doca-ovs-image-layer.yaml
 
 oc apply -f machine-config/100-doca-ovs-image-layer.yaml
@@ -222,7 +222,7 @@ oc get mcp worker        # wait for UPDATED=True — workers roll one at a time
 oc debug node/dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com -- chroot /host bash -c \
   'ovs-vsctl get Open_vSwitch . other_config; rpm -q doca-openvswitch; \
    grep HugePages_Total /proc/meminfo; cat /sys/fs/cgroup/system.slice/hugetlb.2MB.rsvd.max'
-# expect: doca-init="true", hw-offload="true" | doca-openvswitch-3.2.2010-1.el9.x86_64
+# expect: doca-init="true", hw-offload="true" | doca-openvswitch-3.5.0052-1.el9.x86_64
 #         HugePages_Total: 2048 (1024 per NUMA) | max
 ```
 
@@ -299,7 +299,7 @@ worker   rendered-worker-d853a15275615906b9d23f4a28e007f4   True      False     
 Before completing this section make sure to test that it is possible to login as the core user on the BMC console as the password that was set.
 
 ## Set Hugepages and IOMMU off
-> **B300: skip this section** — the Phase 0 pivot MC already carries
+> **b300: skip this section** — the Phase 0 pivot MC already carries
 > the 2M hugepage `kernelArguments` and the embedded `hugetlb-unlock`
 > watcher. Do NOT also apply `config/99-machineconfig-kernel-args-hugepages.yaml`
 > (duplicate/conflicting kernelArguments).
