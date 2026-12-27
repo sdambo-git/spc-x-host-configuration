@@ -202,16 +202,18 @@ curl -s -o /dev/null -w "%{http_code}\n" \
 
 ### 4. Pivot
 
-The generated MC carries everything in one — `osImageURL` +
-`kernelArguments` (2M hugepages per NUMA node) + the `doca-init` and
-`hugetlb-unlock` units. One MC, one reboot per worker; no separate
-hugepages MC is needed.
+Two MCs together — `machine-config/99-hugepages-b300.yaml` (the NVIDIA
+reference kernelArguments: 16384×2M pages per NUMA, `intel_iommu=on`,
+`iommu=pt`, `pci=realloc=on`) and the generated
+`machine-config/100-doca-ovs-image-layer.yaml` (the image + the
+`doca-init`/`hugetlb-unlock` units — no kernelArguments of its own, the
+MCO merges them from all MCs). Apply both, one roll per worker:
 
 ```bash
+oc apply -f machine-config/99-hugepages-b300.yaml
 python3 machine-config/generate-machineconfig.py \
   --image-url "quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-5-0-os-4-22-22@sha256:<digest>" \
   --output machine-config/100-doca-ovs-image-layer.yaml
-
 oc apply -f machine-config/100-doca-ovs-image-layer.yaml
 oc get mcp worker        # wait for UPDATED=True — workers roll one at a time
 ```
@@ -221,17 +223,36 @@ oc get mcp worker        # wait for UPDATED=True — workers roll one at a time
 ```bash
 oc debug node/dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com -- chroot /host bash -c \
   'ovs-vsctl get Open_vSwitch . other_config; rpm -q doca-openvswitch; \
-   grep HugePages_Total /proc/meminfo; cat /sys/fs/cgroup/system.slice/hugetlb.2MB.rsvd.max'
+   systemctl is-active ovsdb-server ovs-vswitchd doca-init hugetlb-unlock; \
+   grep HugePages_Total /proc/meminfo; cat /sys/fs/cgroup/system.slice/hugetlb.2MB.rsvd.max; \
+   ls -la /usr/lib64/libclx_api.so.1'
 # expect: doca-init="true", hw-offload="true" | doca-openvswitch-3.5.0052-1.el9.x86_64
-#         HugePages_Total: 32768 | max
+#         all four services active | HugePages_Total: 32768 | max
+#         /usr/lib64/libclx_api.so.1 -> /usr/lib/opt/mellanox/collectx/lib/...
 ```
 
 ### Notes
 
-- The pivot MC must keep its `kernelArguments` (2M hugepages), the
-  `doca-init` seeding unit (runs between `ovsdb-server` and
-  `ovs-vswitchd`, never restarts OVS), and the `hugetlb-unlock` watcher —
-  the DOCA datapath does not start without them.
+- Kernel arguments live ONLY in `99-hugepages-b300` (the MCO merges
+  kernelArguments across worker MCs — duplicating them in the pivot MC
+  creates conflicts). The pivot MC must keep its `doca-init` seeding unit
+  (runs between `ovsdb-server` and `ovs-vswitchd`, never restarts OVS)
+  and the `hugetlb-unlock` watcher — the DOCA datapath does not start
+  without them.
+- **The `/opt/mellanox` + stale-cache trap** (two wedges, fully
+  diagnosed): RHCOS strips `/var` at the ostree container commit, so
+  DOCA's `/opt/mellanox` tree must be relocated to `/usr/lib/opt` and
+  re-exposed via tmpfiles; AND the node's `/etc/ld.so.cache` survives
+  deployments (ostree etc-merge) while `ldconfig.service` is
+  condition-triggered — so `ovs-vswitchd`'s `libclx_api.so.1` must
+  resolve through `/usr/lib64` (the loader's default path) regardless of
+  cache state. Both are handled in the Containerfile — if `ovs-vswitchd`
+  ever fails with `error while loading shared libraries`, check
+  `ls /usr/lib64/libclx_api.so.1` first.
+- **Verify the image before pivoting** (a 40-minute boot wedge is an
+  expensive test): after every build, run
+  `podman run --rm <image> bash -c 'ls /usr/lib64/libclx_api.so.1 && /usr/sbin/ovs-vswitchd --version'`
+  — it must print the OVS version.
 - After any OCP upgrade, re-resolve `base_image` in the properties file
   from the new release payload's stock OS image (what the workers run
   before any pivot) — NOT from `oc get mcp worker`: after a pivot the
@@ -299,10 +320,12 @@ worker   rendered-worker-d853a15275615906b9d23f4a28e007f4   True      False     
 Before completing this section make sure to test that it is possible to login as the core user on the BMC console as the password that was set.
 
 ## Set Hugepages and IOMMU off
-> **b300: skip this section** — the Phase 0 pivot MC already carries
-> the 2M hugepage `kernelArguments` and the embedded `hugetlb-unlock`
-> watcher. Do NOT also apply `config/99-machineconfig-kernel-args-hugepages.yaml`
-> (duplicate/conflicting kernelArguments).
+> **b300: apply `machine-config/99-hugepages-b300.yaml` instead of this
+> section's file** — the NVIDIA reference set (16384×2M pages per NUMA =
+> 64 GiB, `intel_iommu=on`, `iommu=pt`, `pci=realloc=on`). Do NOT apply
+> the GB300 `config/99-machineconfig-kernel-args-hugepages.yaml` (wrong
+> values for DOCA 3.5 — its 2048-per-NUMA starves the datapath). The
+> `hugetlb-unlock` watcher comes embedded in the Phase 0 pivot MC.
 
 
 This MachineConfig sets the per-NUMA-node 2M hugepages and blacklists `irdma`
