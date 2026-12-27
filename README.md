@@ -43,6 +43,11 @@ curl -s -o /dev/null -w "%{http_code}\n" \
 
 ## 4. Pivot
 
+The generated MC carries everything in one — `osImageURL` +
+`kernelArguments` (2M hugepages per NUMA node) + the `doca-init` and
+`hugetlb-unlock` units. One MC, one reboot per worker; no separate
+hugepages MC is needed.
+
 ```bash
 python3 machine-config/generate-machineconfig.py \
   --image-url "quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22@sha256:<digest>" \
