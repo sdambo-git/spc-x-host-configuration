@@ -1,8 +1,13 @@
 [Unit]
-Description=Initialize OVS-DOCA hardware offload
-After=openvswitch.service network-online.target
-Before=kubelet.service
-Requires=openvswitch.service
+Description=Seed OVS-DOCA configuration before ovs-vswitchd starts
+# Runs BETWEEN the two OVS units: ovsdb-server must accept writes first,
+# and ovs-vswitchd must start AFTER this so it reads doca-init=true at
+# boot-start. Do NOT add Requires=openvswitch.service and do NOT restart
+# OVS from the script — restarting propagates a stop through Requires=
+# and kills this unit mid-transaction, wedging the boot chain (validated
+# the hard way on the b300 first pivot).
+After=ovsdb-server.service
+Before=ovs-vswitchd.service
 
 [Service]
 Type=oneshot

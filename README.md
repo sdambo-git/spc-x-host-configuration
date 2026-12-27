@@ -65,11 +65,19 @@ curl -s -o /dev/null -w "%{http_code}\n" \
 
 ## 4. Pivot
 
-The pivot MachineConfig — `osImageURL` pinned to the registry digest,
-with `doca-init.sh` + `doca-init.service` embedded via Ignition (sets
-`hw-offload=true`, `doca-init=true`, `hw-offload-ct-size=0`,
-`max-idle=300000`, `doca-eswitch-max=8` before kubelet starts) — is
-committed at `machine-config/100-doca-ovs-image-layer.yaml`.
+The pivot MachineConfig is generated at
+`machine-config/100-doca-ovs-image-layer.yaml`. It carries:
+- `osImageURL` pinned to the **registry** digest,
+- `kernelArguments` allocating 2M hugepages per NUMA node (the DOCA
+  datapath needs them; the stock node boots with **zero**),
+- `doca-init.service` seeding the OVS-DOCA config into ovsdb **between
+  `ovsdb-server` and `ovs-vswitchd`**, so the daemon boot-starts with
+  `doca-init=true` — it never restarts OVS,
+- `hugetlb-unlock.service` — a watcher converging
+  `system.slice/hugetlb.2MB.rsvd.max` to `max` (it materializes as `0`
+  once kubelet enables the +hugetlb controller; with it ovs-vswitchd
+  cannot reserve hugepage memory).
+
 **Regenerate after any rebuild** (the digest changes):
 
 ```bash
@@ -86,13 +94,27 @@ oc get mcp worker        # wait for UPDATED=True — workers roll one at a time
 
 ```bash
 oc debug node/dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com -- chroot /host bash -c \
-  'ovs-vsctl get Open_vSwitch . other_config; rpm -q doca-openvswitch'
-# expect: doca-init="true", hw-offload="true", doca-eswitch-max="8", ...
-#         doca-openvswitch-3.2.2010-1.el9.x86_64
+  'ovs-vsctl get Open_vSwitch . other_config; rpm -q doca-openvswitch; \
+   grep HugePages_Total /proc/meminfo; cat /sys/fs/cgroup/system.slice/hugetlb.2MB.rsvd.max'
+# expect: doca-init="true", hw-offload="true", ... + doca-openvswitch-3.2.2010-1.el9.x86_64
+#         HugePages_Total: 1024 (per NUMA)   and   max
 ```
 
 ## Gotchas (all hit during the first builds)
 
+- **Never restart OVS from `doca-init.service`** (the first-pivot wedge):
+  the original design ran `After=openvswitch` + `Requires=openvswitch`
+  and called `systemctl restart openvswitch` when the config changed.
+  The restart propagates a stop through `Requires=`, SIGTERMs doca-init
+  mid-transaction, and leaves `openvswitch` + `doca-init` in
+  dependency-failed state — `br-ex` never comes up, kubelet never starts,
+  and the node wedges ~40 min into its first layered boot (validated on
+  `dgx-b300-2`, recovered via console boot-menu + state-file removal).
+  The fix: seed ovsdb *before* `ovs-vswitchd` starts and never restart —
+  boot-start with `doca-init=true` is the clean-init path.
+- **`/usr/bin` is read-only for day-2 MC updates**: Ignition files must
+  go to `/etc`, `/var`, or `/usr/local` (the script lives in
+  `/usr/local/bin`).
 - **A superseded-but-never-completed MC deadlocks the rollout**: the
   node's `desiredConfig` stayed pinned to the broken first render
   (`cca4f13d…`) even after re-applying the fixed MC — the pool
@@ -102,11 +124,11 @@ oc debug node/dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com -- chroot /host bash -c
   the fixed render directly:
   `oc annotate node <node> machineconfiguration.openshift.io/desiredConfig=rendered-worker-<fixed-hash> --overwrite`
   — the MCD's retry loop picks it up within one cycle (~60s).
-- **`/usr/bin` is read-only for day-2 MC updates**: Mark's generator
-  originally wrote `doca-init.sh` to `/usr/bin` — the MCD degraded in a
-  retry loop (`open /usr/bin/.doca-init.shNNN: read-only file system`).
-  The script now lives in `/usr/local/bin` (writable on RHCOS); Ignition
-  files must go to `/etc`, `/var`, or `/usr/local`.
+- **Recovering a node that booted the previous deployment after a failed
+  pivot**: the MCD loops on `unexpected on-disk state ... expected
+  target osImageURL`. With kubelet back up, `oc debug` in and
+  `rm /etc/machine-config-daemon/currentconfig` — the MCD falls back to
+  the node annotation, converges to the baseline, and uncordons.
 - **`unbound` dependency**: the current `doca-openvswitch-3.2.2010`
   hard-requires it, and it is in none of EPEL (policy), UBI (only
   `unbound-libs`) or the DOCA repo. The Containerfile adds the CentOS

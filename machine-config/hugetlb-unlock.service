@@ -1,0 +1,14 @@
+[Unit]
+Description=Keep system.slice hugetlb 2M limits unlocked (DOCA-OVS watcher)
+# ovs-vswitchd's DOCA/EAL init needs hugepage RESERVATIONS; system.slice
+# defaults rsvd.max to 0 once kubelet enables the +hugetlb controller.
+# This watcher converges it to max within 2s no matter when that happens.
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/hugetlb-unlock-watch.sh
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

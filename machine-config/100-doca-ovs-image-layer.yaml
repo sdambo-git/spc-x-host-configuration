@@ -8,33 +8,64 @@ metadata:
   name: 100-doca-ovs-image-layer
 spec:
   osImageURL: quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-2-2-os-4-22-22@sha256:ce10b6b6a5476c014644409f2273489e16123ad57637d65b7466f4cad3b184fd
+  kernelArguments:
+    - default_hugepagesz=2M
+    - hugepagesz=2M
+    - hugepages=0:1024,1:1024
   config:
     ignition:
       version: 3.2.0
     storage:
       files:
-        - path: /usr/local/bin/doca-init.sh
-          contents:
-            source: "data:text/plain;charset=utf-8,%23%21%2Fbin%2Fbash%0Aset%20-euo%20pipefail%0Alog%28%29%20%7B%0A%20%20%20%20echo%20%22%5Bdoca-init%5D%20%24%2A%22%0A%7D%0A%23%20Read%20current%20OVS%20configuration%0ACONFIGURATION_CHANGED%3Dfalse%0A%0A%23%20hw-offload%3Dtrue%20is%20the%20kernel%20TC-flower%20offload%20path%3B%20doca-init%3Dtrue%0AHW_OFFLOAD%3D%24%28ovs-vsctl%20get%20Open_vSwitch%20.%20other_config%3Ahw-offload%202%3E%2Fdev%2Fnull%20%7C%20tr%20-d%20%27%22%27%20%7C%7C%20echo%20%22false%22%29%0ADOCA_INIT%3D%24%28ovs-vsctl%20get%20Open_vSwitch%20.%20other_config%3Adoca-init%202%3E%2Fdev%2Fnull%20%7C%20tr%20-d%20%27%22%27%20%7C%7C%20echo%20%22false%22%29%0A%23%20Disable%20hardware%20CT%20offload%20%28free%20ASIC%20resources%20for%20forwarding%29%0AHW_OFFLOAD_CT_SIZE%3D%24%28ovs-vsctl%20get%20Open_vSwitch%20.%20other_config%3Ahw-offload-ct-size%202%3E%2Fdev%2Fnull%20%7C%20tr%20-d%20%27%22%27%20%7C%7C%20echo%20%22%22%29%0A%23%20Keep%20offloaded%20flows%20alive%20for%205%20minutes%20%28good%20for%20long-running%20AI%20jobs%29%0AMAX_IDLE%3D%24%28ovs-vsctl%20get%20Open_vSwitch%20.%20other_config%3Amax-idle%202%3E%2Fdev%2Fnull%20%7C%20tr%20-d%20%27%22%27%20%7C%7C%20echo%20%22%22%29%0A%23%20Set%20eSwitch%20count%20to%20match%20the%20number%20of%20switchdev%20PFs%20-%20in%20spectrum-X%20there%20are%208%20rails%20%3D%3E%208%20eSwitches%0ADOCA_ESWITCH_MAX%3D%24%28ovs-vsctl%20get%20Open_vSwitch%20.%20other_config%3Adoca-eswitch-max%202%3E%2Fdev%2Fnull%20%7C%20tr%20-d%20%27%22%27%20%7C%7C%20echo%20%22%22%29%0A%0Alog%20%22Checking%20OVS%20Configuration%22%0Aif%20%5B%5B%20%22%24HW_OFFLOAD%22%20%21%3D%20%22true%22%20%5D%5D%3B%20then%0A%20%20%20log%20%22Setting%20config%20hw-offload%22%0A%20%20%20ovs-vsctl%20set%20Open_vSwitch%20.%20other_config%3Ahw-offload%3Dtrue%0A%20%20%20CONFIGURATION_CHANGED%3Dtrue%0Afi%0A%0Aif%20%5B%5B%20%22%24DOCA_INIT%22%20%21%3D%20%22true%22%20%5D%5D%3B%20then%0A%20%20%20log%20%22Setting%20config%20doca-init%22%0A%20%20%20ovs-vsctl%20set%20Open_vSwitch%20.%20other_config%3Adoca-init%3Dtrue%0A%20%20%20CONFIGURATION_CHANGED%3Dtrue%0Afi%0A%0Aif%20%5B%5B%20-z%20%22%24HW_OFFLOAD_CT_SIZE%22%20%7C%7C%20%22%24HW_OFFLOAD_CT_SIZE%22%20-ne%200%20%5D%5D%3B%20then%0A%20%20%20log%20%22Setting%20config%20hw-offload-ct-size%22%0A%20%20%20ovs-vsctl%20set%20Open_vSwitch%20.%20other_config%3Ahw-offload-ct-size%3D0%0A%20%20%20CONFIGURATION_CHANGED%3Dtrue%0Afi%0A%0Aif%20%5B%5B%20-z%20%22%24MAX_IDLE%22%20%7C%7C%20%22%24MAX_IDLE%22%20-ne%20300000%20%5D%5D%3B%20then%0A%20%20%20log%20%22Setting%20config%20max-idle%22%0A%20%20%20ovs-vsctl%20set%20Open_vSwitch%20.%20other_config%3Amax-idle%3D300000%0A%20%20%20CONFIGURATION_CHANGED%3Dtrue%0Afi%0A%0Aif%20%5B%5B%20-z%20%22%24DOCA_ESWITCH_MAX%22%20%7C%7C%20%22%24DOCA_ESWITCH_MAX%22%20-ne%208%20%5D%5D%3B%20then%0A%20%20%20log%20%22Setting%20doca-eswitch-max%22%0A%20%20%20ovs-vsctl%20set%20Open_vSwitch%20.%20other_config%3Adoca-eswitch-max%3D8%0A%20%20%20CONFIGURATION_CHANGED%3Dtrue%0Afi%0A%0Aif%20%24CONFIGURATION_CHANGED%3B%20then%0A%20%20%20log%20%22Configuration%20change%20detected%20-%20at%20least%20one%20parameter%20was%20updated.%20Restarting%20openvswitch...%22%0A%20%20%20systemctl%20restart%20openvswitch%0Afi%0Alog%20%22Done.%22%0A"
-          mode: 0755
+                - path: /usr/local/bin/doca-init.sh
+                  contents:
+                    source: "data:text/plain;charset=utf-8,%23%21%2Fbin%2Fbash%0Aset%20-euo%20pipefail%0Alog%28%29%20%7B%20echo%20%22%5Bdoca-init%5D%20%24%2A%22%20%3B%20%7D%0A%0A%23%20Seed%20the%20OVS-DOCA%20configuration%20into%20ovsdb%20BEFORE%20ovs-vswitchd%20starts.%0A%23%20The%20unit%20ordering%20%28After%3Dovsdb-server.service%2C%20Before%3Dovs-vswitchd.service%29%0A%23%20makes%20ovs-vswitchd%20boot-start%20with%20doca-init%3Dtrue%20%E2%80%94%20the%20validated%20clean%0A%23%20DOCA%2FEAL%20init%20path.%20NEVER%20restart%20ovs-vswitchd%20from%20here%3A%20the%20old%20design%27s%0A%23%20%60systemctl%20restart%20openvswitch%60%20propagated%20a%20stop%20through%20Requires%3D%20and%0A%23%20killed%20this%20unit%20mid-transaction%2C%20wedging%20the%20whole%20boot%20chain.%0A%0A%23%20Belt%20%26%20suspenders%3A%20wait%20for%20ovsdb-server%20to%20accept%20commands.%0Afor%20i%20in%20%24%28seq%201%2030%29%3B%20do%0A%20%20%20%20ovs-vsctl%20--no-wait%20get%20Open_vSwitch%20.%20external_ids%3Aovs-uuid%20%3E%2Fdev%2Fnull%202%3E%261%20%26%26%20break%0A%20%20%20%20log%20%22waiting%20for%20ovsdb-server...%22%0A%20%20%20%20sleep%202%0Adone%0A%0Alog%20%22Seeding%20OVS-DOCA%20config%20%28applied%20when%20ovs-vswitchd%20starts%29%22%0A%23%20--no-wait%20is%20REQUIRED%3A%20ovs-vswitchd%20is%20not%20running%20yet%3B%20a%20plain%20%60set%60%0A%23%20waits%20for%20it%20to%20acknowledge%20and%20would%20hang%20this%20unit%20forever.%0Aovs-vsctl%20--no-wait%20set%20Open_vSwitch%20.%20other_config%3Ahw-offload%3Dtrue%0Aovs-vsctl%20--no-wait%20set%20Open_vSwitch%20.%20other_config%3Adoca-init%3Dtrue%0Aovs-vsctl%20--no-wait%20set%20Open_vSwitch%20.%20other_config%3Ahw-offload-ct-size%3D0%0Aovs-vsctl%20--no-wait%20set%20Open_vSwitch%20.%20other_config%3Amax-idle%3D300000%0Aovs-vsctl%20--no-wait%20set%20Open_vSwitch%20.%20other_config%3Adoca-eswitch-max%3D8%0Alog%20%22Done.%22%0A"
+                  mode: 0755
+                - path: /usr/local/bin/hugetlb-unlock-watch.sh
+                  contents:
+                    source: "data:text/plain;charset=utf-8,%23%21%2Fusr%2Fbin%2Fbash%0A%23%20Keep%20system.slice%20hugetlb%202M%20limits%20unlocked%20for%20the%20DOCA%2FOVS%20datapath.%0A%23%20At%20boot%20the%20cgroup%20files%20do%20not%20exist%20until%20kubelet%20enables%20the%20%2Bhugetlb%0A%23%20controller%2C%20and%20the%20value%20then%20materializes%20as%200%20%E2%80%94%20ovs-vswitchd%20%28a%20systemd%0A%23%20service%20in%20system.slice%29%20cannot%20RESERVE%20hugepage%20memory%20with%20rsvd.max%3D0%0A%23%20and%20DOCA%2FEAL%20init%20fails.%20A%20one-shot%20cannot%20win%20that%20race%3B%20watch%20and%0A%23%20converge%2C%20forever.%20%28Same%20recipe%20as%20the%20GB300%20runbook%27s%20hugetlb-unlock%20v2.%29%0Awhile%20true%3B%20do%0A%20%20for%20f%20in%20%2Fsys%2Ffs%2Fcgroup%2Fsystem.slice%2Fhugetlb.2MB.rsvd.max%20%5C%0A%20%20%20%20%20%20%20%20%20%20%20%2Fsys%2Ffs%2Fcgroup%2Fsystem.slice%2Fhugetlb.2MB.max%3B%20do%0A%20%20%20%20if%20%5B%20-e%20%22%24f%22%20%5D%3B%20then%0A%20%20%20%20%20%20v%3D%24%28cat%20%22%24f%22%202%3E%2Fdev%2Fnull%29%0A%20%20%20%20%20%20if%20%5B%20%22%24v%22%20%21%3D%20%22max%22%20%5D%3B%20then%0A%20%20%20%20%20%20%20%20if%20echo%20max%20%3E%20%22%24f%22%202%3E%2Fdev%2Fnull%3B%20then%0A%20%20%20%20%20%20%20%20%20%20logger%20-t%20hugetlb-unlock%20%22set%20%24f%20%3D%20max%20%28was%20%24v%29%22%0A%20%20%20%20%20%20%20%20fi%0A%20%20%20%20%20%20fi%0A%20%20%20%20fi%0A%20%20done%0A%20%20sleep%202%0Adone%0A"
+                  mode: 0755
     systemd:
       units:
-        - name: doca-init.service
-          enabled: true
-          contents: |
-            [Unit]
-            Description=Initialize OVS-DOCA hardware offload
-            After=openvswitch.service network-online.target
-            Before=kubelet.service
-            Requires=openvswitch.service
+                - name: doca-init.service
+                  enabled: true
+                  contents: |
+                    [Unit]
+                    Description=Seed OVS-DOCA configuration before ovs-vswitchd starts
+                    # Runs BETWEEN the two OVS units: ovsdb-server must accept writes first,
+                    # and ovs-vswitchd must start AFTER this so it reads doca-init=true at
+                    # boot-start. Do NOT add Requires=openvswitch.service and do NOT restart
+                    # OVS from the script — restarting propagates a stop through Requires=
+                    # and kills this unit mid-transaction, wedging the boot chain (validated
+                    # the hard way on the b300 first pivot).
+                    After=ovsdb-server.service
+                    Before=ovs-vswitchd.service
 
-            [Service]
-            Type=oneshot
-            ExecStart=/usr/local/bin/doca-init.sh
-            RemainAfterExit=yes
-            StandardOutput=journal
-            StandardError=journal
+                    [Service]
+                    Type=oneshot
+                    ExecStart=/usr/local/bin/doca-init.sh
+                    RemainAfterExit=yes
+                    StandardOutput=journal
+                    StandardError=journal
 
-            [Install]
-            WantedBy=multi-user.target
+                    [Install]
+                    WantedBy=multi-user.target
+
+                - name: hugetlb-unlock.service
+                  enabled: true
+                  contents: |
+                    [Unit]
+                    Description=Keep system.slice hugetlb 2M limits unlocked (DOCA-OVS watcher)
+                    # ovs-vswitchd's DOCA/EAL init needs hugepage RESERVATIONS; system.slice
+                    # defaults rsvd.max to 0 once kubelet enables the +hugetlb controller.
+                    # This watcher converges it to max within 2s no matter when that happens.
+
+                    [Service]
+                    Type=simple
+                    ExecStart=/usr/local/bin/hugetlb-unlock-watch.sh
+                    Restart=always
+                    RestartSec=2
+
+                    [Install]
+                    WantedBy=multi-user.target
 

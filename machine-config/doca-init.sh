@@ -1,54 +1,27 @@
 #!/bin/bash
 set -euo pipefail
-log() {
-    echo "[doca-init] $*"
-}
-# Read current OVS configuration
-CONFIGURATION_CHANGED=false
+log() { echo "[doca-init] $*" ; }
 
-# hw-offload=true is the kernel TC-flower offload path; doca-init=true
-HW_OFFLOAD=$(ovs-vsctl get Open_vSwitch . other_config:hw-offload 2>/dev/null | tr -d '"' || echo "false")
-DOCA_INIT=$(ovs-vsctl get Open_vSwitch . other_config:doca-init 2>/dev/null | tr -d '"' || echo "false")
-# Disable hardware CT offload (free ASIC resources for forwarding)
-HW_OFFLOAD_CT_SIZE=$(ovs-vsctl get Open_vSwitch . other_config:hw-offload-ct-size 2>/dev/null | tr -d '"' || echo "")
-# Keep offloaded flows alive for 5 minutes (good for long-running AI jobs)
-MAX_IDLE=$(ovs-vsctl get Open_vSwitch . other_config:max-idle 2>/dev/null | tr -d '"' || echo "")
-# Set eSwitch count to match the number of switchdev PFs - in spectrum-X there are 8 rails => 8 eSwitches
-DOCA_ESWITCH_MAX=$(ovs-vsctl get Open_vSwitch . other_config:doca-eswitch-max 2>/dev/null | tr -d '"' || echo "")
+# Seed the OVS-DOCA configuration into ovsdb BEFORE ovs-vswitchd starts.
+# The unit ordering (After=ovsdb-server.service, Before=ovs-vswitchd.service)
+# makes ovs-vswitchd boot-start with doca-init=true — the validated clean
+# DOCA/EAL init path. NEVER restart ovs-vswitchd from here: the old design's
+# `systemctl restart openvswitch` propagated a stop through Requires= and
+# killed this unit mid-transaction, wedging the whole boot chain.
 
-log "Checking OVS Configuration"
-if [[ "$HW_OFFLOAD" != "true" ]]; then
-   log "Setting config hw-offload"
-   ovs-vsctl set Open_vSwitch . other_config:hw-offload=true
-   CONFIGURATION_CHANGED=true
-fi
+# Belt & suspenders: wait for ovsdb-server to accept commands.
+for i in $(seq 1 30); do
+    ovs-vsctl --no-wait get Open_vSwitch . external_ids:ovs-uuid >/dev/null 2>&1 && break
+    log "waiting for ovsdb-server..."
+    sleep 2
+done
 
-if [[ "$DOCA_INIT" != "true" ]]; then
-   log "Setting config doca-init"
-   ovs-vsctl set Open_vSwitch . other_config:doca-init=true
-   CONFIGURATION_CHANGED=true
-fi
-
-if [[ -z "$HW_OFFLOAD_CT_SIZE" || "$HW_OFFLOAD_CT_SIZE" -ne 0 ]]; then
-   log "Setting config hw-offload-ct-size"
-   ovs-vsctl set Open_vSwitch . other_config:hw-offload-ct-size=0
-   CONFIGURATION_CHANGED=true
-fi
-
-if [[ -z "$MAX_IDLE" || "$MAX_IDLE" -ne 300000 ]]; then
-   log "Setting config max-idle"
-   ovs-vsctl set Open_vSwitch . other_config:max-idle=300000
-   CONFIGURATION_CHANGED=true
-fi
-
-if [[ -z "$DOCA_ESWITCH_MAX" || "$DOCA_ESWITCH_MAX" -ne 8 ]]; then
-   log "Setting doca-eswitch-max"
-   ovs-vsctl set Open_vSwitch . other_config:doca-eswitch-max=8
-   CONFIGURATION_CHANGED=true
-fi
-
-if $CONFIGURATION_CHANGED; then
-   log "Configuration change detected - at least one parameter was updated. Restarting openvswitch..."
-   systemctl restart openvswitch
-fi
+log "Seeding OVS-DOCA config (applied when ovs-vswitchd starts)"
+# --no-wait is REQUIRED: ovs-vswitchd is not running yet; a plain `set`
+# waits for it to acknowledge and would hang this unit forever.
+ovs-vsctl --no-wait set Open_vSwitch . other_config:hw-offload=true
+ovs-vsctl --no-wait set Open_vSwitch . other_config:doca-init=true
+ovs-vsctl --no-wait set Open_vSwitch . other_config:hw-offload-ct-size=0
+ovs-vsctl --no-wait set Open_vSwitch . other_config:max-idle=300000
+ovs-vsctl --no-wait set Open_vSwitch . other_config:doca-eswitch-max=8
 log "Done."
