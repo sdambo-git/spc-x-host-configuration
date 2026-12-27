@@ -49,7 +49,7 @@ def url_encode_file(path: Path) -> str:
     return "data:text/plain;charset=utf-8," + quote(path.read_text(), safe="")
 
 
-def build_machineconfig(image_url: str | None, hugepages_per_numa: int) -> str:
+def build_machineconfig(image_url: str | None) -> str:
     files = []
     for node_path, src, mode in FILES:
         src_path = SCRIPT_DIR / src
@@ -71,13 +71,10 @@ def build_machineconfig(image_url: str | None, hugepages_per_numa: int) -> str:
     if image_url is not None:
         spec_lines.append(f"  osImageURL: {image_url}")
 
-    spec_lines.append("  kernelArguments:")
-    spec_lines.append("    - default_hugepagesz=2M")
-    spec_lines.append("    - hugepagesz=2M")
-    spec_lines.append(f"    - hugepages=0:{hugepages_per_numa},1:{hugepages_per_numa}")
-    spec_lines.append("    - intel_iommu=on")
-    spec_lines.append("    - iommu=pt")
-    spec_lines.append("    - pci=realloc=on")
+    # NOTE: kernelArguments are NOT emitted here — they are owned by the
+    # standalone 99-hugepages-b300 MC (NVIDIA reference set). The MCO merges
+    # kernelArguments across all worker MCs, so duplicating them here would
+    # create conflicting values.
 
     files_block = []
     for node_path, uri, mode in files:
@@ -125,8 +122,6 @@ spec:
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--image-url", help="Digest-pinned osImageURL for the layered RHCOS image")
-    parser.add_argument("--hugepages-per-numa", type=int, default=16384,
-                        help="2M hugepages per NUMA node (default: 16384 = 32GiB per node, 64GiB total — the NVIDIA Spectrum-X reference value for DOCA 3.5; DOCA 3.2 fit in far less)")
     parser.add_argument("--output", help="Write output to this file instead of stdout")
     args = parser.parse_args()
 
@@ -138,7 +133,7 @@ def main():
             "  quay.io/<namespace>/<repo>@sha256:<digest>\n"
             f"got: {args.image_url!r}")
 
-    yaml_output = build_machineconfig(args.image_url, args.hugepages_per_numa)
+    yaml_output = build_machineconfig(args.image_url)
 
     if args.output:
         Path(args.output).write_text(yaml_output)

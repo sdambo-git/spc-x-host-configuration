@@ -42,10 +42,21 @@ RUN dnf -y remove openvswitch$openvswitch_version && \
 # with "error while loading shared libraries" (wedging the whole kubelet boot
 # chain via br-ex). Relocate to /usr/lib/opt and re-expose at boot via
 # tmpfiles — the GB300-validated recipe.
+#
+# CRITICAL (learned on the second 3.5 wedge): the node's /etc/ld.so.cache is
+# PRESERVED across deployments by the ostree etc-merge, and ldconfig.service
+# is condition-triggered (skipped at boot) — so a stale cache without the
+# libclx entry made ovs-vswitchd fail even with the file and symlink present.
+# The fix: resolve the lib through the loader's DEFAULT path (/usr/lib64) so
+# no cache is needed, and repoint the ld config at the real location for any
+# future ldconfig run.
 RUN mkdir -p /usr/lib/opt && \
     mv /var/opt/mellanox /usr/lib/opt/ && \
     printf '%s\n' 'L+ /opt/mellanox - - - - /usr/lib/opt/mellanox' \
-      > /usr/lib/tmpfiles.d/doca-mellanox-opt.conf
+      > /usr/lib/tmpfiles.d/doca-mellanox-opt.conf && \
+    sed -i 's|/opt/mellanox|/usr/lib/opt/mellanox|g' /etc/ld.so.conf.d/*.conf 2>/dev/null || true && \
+    for f in /usr/lib/opt/mellanox/collectx/lib/*.so*; do ln -sf "$f" /usr/lib64/; done && \
+    ldconfig
 # RUN mkdir -p /etc/modprobe.d/ && echo "blacklist irdma" > /etc/modprobe.d/blacklist-irdma.conf && echo "blacklist ice" > /etc/modprobe.d/blacklist-ice.conf
 
 
