@@ -129,6 +129,11 @@ def main():
 
     if not args.image_url:
         parser.error("--image-url is required")
+    if "/" not in args.image_url or "@" not in args.image_url:
+        parser.error(
+            "--image-url must be the FULL digest-pinned reference, e.g.\n"
+            "  quay.io/<namespace>/<repo>@sha256:<digest>\n"
+            f"got: {args.image_url!r}")
 
     yaml_output = build_machineconfig(args.image_url, args.hugepages_per_numa)
 
