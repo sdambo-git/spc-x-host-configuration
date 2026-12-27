@@ -56,7 +56,7 @@ DOCA-OVS layer is **userspace-only** (see Phase 0).
 | Workers | `dgx-b300-1/2.bmas-001.lab.rdu2.dc.redhat.com` | |
 | Base image | `ocp-v4.0-art-dev@sha256:43f5fc72…` | re-resolve from `oc get mcp worker` → rendered MC `osImageURL` after any OCP upgrade |
 | In-box OVS package | `openvswitch3.5-3.5.2-72.el9fdp.3` | the one the layer removes (`openvswitch_version=3.5`) |
-| DOCA | `3.2.2` from the public linux.mellanox.com rhel9/x86_64 repo | |
+| DOCA | `3.5.0` from the public linux.mellanox.com rhel9/x86_64 repo | |
 | Layered image | `quay.io/sdambo/ovs-doca/custom-coreos-image-doca-3-5-0-os-4-22-22:4.22.22-x86_64` | |
 | **Pivot digest** | `sha256:f9062a30…` | **from the registry** (`skopeo inspect`), NOT the `podman inspect` value the build script prints |
 
