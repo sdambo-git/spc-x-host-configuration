@@ -64,7 +64,7 @@ oc debug node/dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com -- chroot /host bash -c
   'ovs-vsctl get Open_vSwitch . other_config; rpm -q doca-openvswitch; \
    grep HugePages_Total /proc/meminfo; cat /sys/fs/cgroup/system.slice/hugetlb.2MB.rsvd.max'
 # expect: doca-init="true", hw-offload="true" | doca-openvswitch-3.2.2010-1.el9.x86_64
-#         HugePages_Total: 1024 | max
+#         HugePages_Total: 2048 (1024 per NUMA) | max
 ```
 
 ## Notes
@@ -74,6 +74,9 @@ oc debug node/dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com -- chroot /host bash -c
   `ovs-vswitchd`, never restarts OVS), and the `hugetlb-unlock` watcher —
   the DOCA datapath does not start without them.
 - After any OCP upgrade, re-resolve `base_image` in the properties file
-  from `oc get mcp worker` → rendered MC `osImageURL`, then rebuild.
+  from the new release payload's stock OS image (what the workers run
+  before any pivot) — NOT from `oc get mcp worker`: after a pivot the
+  rendered MC's `osImageURL` points at the layered image, and building on
+  top of it breaks the Containerfile's `dnf remove openvswitch3.5`.
 - `doca-eswitch-max=8` in `doca-init.sh` — adjust if your NIC topology
   differs.
