@@ -93,6 +93,15 @@ oc debug node/dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com -- chroot /host bash -c
 
 ## Gotchas (all hit during the first builds)
 
+- **A superseded-but-never-completed MC deadlocks the rollout**: the
+  node's `desiredConfig` stayed pinned to the broken first render
+  (`cca4f13d…`) even after re-applying the fixed MC — the pool
+  controller won't advance the wave while a node is Degraded on it, and
+  the MCD keeps retrying the broken config forever. Unstick (validated):
+  recycle the node's machine-config-daemon pod, then point the node at
+  the fixed render directly:
+  `oc annotate node <node> machineconfiguration.openshift.io/desiredConfig=rendered-worker-<fixed-hash> --overwrite`
+  — the MCD's retry loop picks it up within one cycle (~60s).
 - **`/usr/bin` is read-only for day-2 MC updates**: Mark's generator
   originally wrote `doca-init.sh` to `/usr/bin` — the MCD degraded in a
   retry loop (`open /usr/bin/.doca-init.shNNN: read-only file system`).
