@@ -11,7 +11,10 @@ spec:
   kernelArguments:
     - default_hugepagesz=2M
     - hugepagesz=2M
-    - hugepages=0:1024,1:1024
+    - hugepages=0:16384,1:16384
+    - intel_iommu=on
+    - iommu=pt
+    - pci=realloc=on
   config:
     ignition:
       version: 3.2.0

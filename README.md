@@ -223,7 +223,7 @@ oc debug node/dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com -- chroot /host bash -c
   'ovs-vsctl get Open_vSwitch . other_config; rpm -q doca-openvswitch; \
    grep HugePages_Total /proc/meminfo; cat /sys/fs/cgroup/system.slice/hugetlb.2MB.rsvd.max'
 # expect: doca-init="true", hw-offload="true" | doca-openvswitch-3.5.0052-1.el9.x86_64
-#         HugePages_Total: 2048 (1024 per NUMA) | max
+#         HugePages_Total: 32768 | max
 ```
 
 ### Notes

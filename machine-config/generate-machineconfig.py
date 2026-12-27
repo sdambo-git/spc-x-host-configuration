@@ -75,6 +75,9 @@ def build_machineconfig(image_url: str | None, hugepages_per_numa: int) -> str:
     spec_lines.append("    - default_hugepagesz=2M")
     spec_lines.append("    - hugepagesz=2M")
     spec_lines.append(f"    - hugepages=0:{hugepages_per_numa},1:{hugepages_per_numa}")
+    spec_lines.append("    - intel_iommu=on")
+    spec_lines.append("    - iommu=pt")
+    spec_lines.append("    - pci=realloc=on")
 
     files_block = []
     for node_path, uri, mode in files:
@@ -122,8 +125,8 @@ spec:
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--image-url", help="Digest-pinned osImageURL for the layered RHCOS image")
-    parser.add_argument("--hugepages-per-numa", type=int, default=1024,
-                        help="2M hugepages per NUMA node (default: 1024 = 2GiB per node)")
+    parser.add_argument("--hugepages-per-numa", type=int, default=16384,
+                        help="2M hugepages per NUMA node (default: 16384 = 32GiB per node, 64GiB total — the NVIDIA Spectrum-X reference value for DOCA 3.5; DOCA 3.2 fit in far less)")
     parser.add_argument("--output", help="Write output to this file instead of stdout")
     args = parser.parse_args()
 
