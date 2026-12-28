@@ -533,11 +533,23 @@ OLM) from the NGC helm repository, into the `nvidia-network-operator`
 namespace (the NVIDIA guide's default is `network-operator` — this cluster
 uses `nvidia-network-operator` because the firmware PVC and all the CRs
 below live there). The release embeds the SR-IOV Network Operator
-(`sriovNetworkOperator.enabled: true`) — there is no separate
-`sriov-network-operator` helm release and no OLM
-`openshift-sriov-network-operator` subscription on this cluster. NFD and the
-Maintenance Operator stay out of the release — both come from OpenShift OLM
-(see their own sections).
+(`sriovNetworkOperator.enabled: true`).
+
+> **Prerequisite — remove the OLM SR-IOV operator first.** This cluster
+> shipped with the Red Hat OLM SR-IOV operator installed
+> (`openshift-sriov-network-operator` ns, CSV `sriov-network-operator.v4.22.0-*`,
+> config daemons on both workers). The helm release below REPLACES it — two
+> SR-IOV operators cannot coexist: both reconcile the same cluster-scoped
+> CRDs and run competing config daemons, and the OLM one ships the plain
+> community ovs-cni that does not understand `interface_type: doca`. It is
+> idle here (no `SriovNetworkNodePolicy`/`SriovNetwork` CRs), so removal is
+> clean:
+>
+> ~~~bash
+> $ oc delete subscription sriov-network-operator -n openshift-sriov-network-operator
+> $ oc delete csv -n openshift-sriov-network-operator $(oc get csv -n openshift-sriov-network-operator -o name)
+> $ oc delete namespace openshift-sriov-network-operator
+> ~~~
 
 Add the NGC helm repository:
 
