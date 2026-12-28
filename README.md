@@ -1022,7 +1022,7 @@ nicfirmwaretemplate.configuration.net.nvidia.com/gb300-connectx8-fw created
 apiVersion: configuration.net.nvidia.com/v1alpha1
 kind: NicFirmwareSource
 metadata:
-  name: gb300-connectx8-40-50-1002
+  name: b300-connectx8-40-50-1002
   namespace: nvidia-network-operator
 spec:
   binUrlSources:
@@ -1032,13 +1032,13 @@ spec:
 apiVersion: configuration.net.nvidia.com/v1alpha1
 kind: NicFirmwareTemplate
 metadata:
-  name: gb300-connectx8-fw
+  name: b300-connectx8-fw
   namespace: nvidia-network-operator
 spec:
   nicSelector:
     nicType: "1023"             # ConnectX-8 SuperNIC for GB300
   template:
-    nicFirmwareSourceRef: gb300-connectx8-40-50-1002
+    nicFirmwareSourceRef: b300-connectx8-40-50-1002
     updatePolicy: Update
 ~~~
 
