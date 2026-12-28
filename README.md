@@ -1026,7 +1026,7 @@ metadata:
   namespace: nvidia-network-operator
 spec:
   binUrlSources:
-    - http://172.16.0.1:8000/fw-ConnectX8-rel-40_50_1002-900-9X86E-00CX-ST0_Ax-UEFI-14.43.10-FlexBoot-3.9.101.signed.bin.zip
+    - http://nvd-srv-39.nvidia.eng.rdu2.dc.redhat.com:8000/fw-ConnectX8-rel-40_51_2014-P6612_Ax-UEFI-14.43.19-FlexBoot-3.9.101.signed.bin.zip
 ---
 # NicFirmwareTemplate: WHICH devices to update (the missing link)
 apiVersion: configuration.net.nvidia.com/v1alpha1
