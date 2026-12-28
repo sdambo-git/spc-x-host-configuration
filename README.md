@@ -27,6 +27,7 @@
   - [Configuring NVIDIA Network Operator](#configuring-nvidia-network-operator)
   - [Configuring NVIDIA Maintenance Operator](#configuring-nvidia-maintenance-operator)
   - [Configuring Nic Firmware](#configuring-nic-firmware)
+  - [Nic Configuration Template](#nic-configuration-template)
   - [Configuring NVIDIA GPU Operator](#configuring-nvidia-gpu-operator)
   - [Configuring OVS Offload](#configuring-ovs-offload)
   - [Configuring RDMA and Networking Namespace](#configuring-rdma-and-networking-namespace)
@@ -336,48 +337,6 @@ oc get configmap -n nvidia-network-operator \
 -l network.nvidia.com/operator.nic-configuration.spectrum-x-profile
 NAME    DATA   AGE
 ra2.3   1      36m
-~~~
-
-### Apply the host-side profile (NicConfigurationTemplate)
-
-The configmap above is the **switch-side** profile. The host-side half is
-the `NicConfigurationTemplate` CR — **manually applied** (the operator does
-not generate it; the live CR carries no ownerReferences) — which makes the
-nic-configuration-daemon stamp the ra2.3 Spectrum-X config onto the rail
-NICs: `spectrumXOptimized` (ra2.3, `hwplb`, 2 planes),
-`pciPerformanceOptimized` (`maxReadRequest: 4096`), `numVfs: 1` and
-`linkType: Ethernet` on all 8 rail PFs (`nicType: 1023` = ConnectX-8, both
-planes per rail):
-
-~~~bash
-$ oc apply -f config/nicconfigurationtemplate.yaml
-nicconfigurationtemplate.configuration.net.nvidia.com/spectrum-x-configuration created
-~~~
-
-**Prerequisites:**
-
-- ConnectX-8 firmware at **40.50.1002** ([Configuring Nic Firmware](#configuring-nic-firmware))
-  — on older firmware the NCO logs *"nv config parameter does not work
-  properly on this version of FW"* and `FirmwareConfigMatch` stays `False`.
-- the `ra2.3` configmap exists (above) — the template's
-  `spectrumXOptimized.version: "ra2.3"` references it by name.
-
-Verify — the template tracks one NicDevice per rail PF per tray, and every
-device reports the firmware config match:
-
-~~~bash
-$ oc get nicconfigurationtemplate spectrum-x-configuration \
-    -n nvidia-network-operator -o jsonpath='{.status.nicDevices[*]}' | tr ' ' '\n' | wc -l
-8
-
-$ oc get nicdevices -n nvidia-network-operator -o custom-columns='NAME:.metadata.name,FW:.status.firmwareVersion,MATCH:.status.conditions[?(@.type=="FirmwareConfigMatch")].status'
-NAME                              FW           MATCH
-compute-tray-12-1023-0000-03-00   40.50.1002   True
-compute-tray-12-1023-0002-03-00   40.50.1002   True
-compute-tray-12-1023-0010-03-00   40.50.1002   True
-compute-tray-12-1023-0012-03-00   40.50.1002   True
-compute-tray-3-1023-0000-03-00    40.50.1002   True
-...
 ~~~
 
 ## Selective PCIe ACS policy for GPUDirect (mc-acs-gpudirect)
@@ -1134,6 +1093,49 @@ $ oc get nicfirmwaresource gb300-connectx8-40-50-1002 -n nvidia-network-operator
 $ oc get nicdevices -n nvidia-network-operator -o custom-columns='NAME:.metadata.name,FW:.status.firmwareVersion,MATCH:.status.conditions[?(@.type=="FirmwareConfigMatch")].status'
 # FW moves to 40.50.1002 and MATCH to True as the NCO flashes
 # (one node at a time, via a Maintenance Operator cycle)
+~~~
+
+## Nic Configuration Template
+
+The [`ra2.3` profile configmap](#spectrum-x-ethernet-profile) is the
+**switch-side** profile. The host-side half is
+the `NicConfigurationTemplate` CR — **manually applied** (the operator does
+not generate it; the live CR carries no ownerReferences) — which makes the
+nic-configuration-daemon stamp the ra2.3 Spectrum-X config onto the rail
+NICs: `spectrumXOptimized` (ra2.3, `hwplb`, 2 planes),
+`pciPerformanceOptimized` (`maxReadRequest: 4096`), `numVfs: 1` and
+`linkType: Ethernet` on all 8 rail PFs (`nicType: 1023` = ConnectX-8, both
+planes per rail):
+
+~~~bash
+$ oc apply -f config/nicconfigurationtemplate.yaml
+nicconfigurationtemplate.configuration.net.nvidia.com/spectrum-x-configuration created
+~~~
+
+**Prerequisites:**
+
+- ConnectX-8 firmware at **40.50.1002** ([Configuring Nic Firmware](#configuring-nic-firmware))
+  — on older firmware the NCO logs *"nv config parameter does not work
+  properly on this version of FW"* and `FirmwareConfigMatch` stays `False`.
+- the `ra2.3` configmap exists ([Spectrum-X Ethernet Profile](#spectrum-x-ethernet-profile)) — the template's
+  `spectrumXOptimized.version: "ra2.3"` references it by name.
+
+Verify — the template tracks one NicDevice per rail PF per tray, and every
+device reports the firmware config match:
+
+~~~bash
+$ oc get nicconfigurationtemplate spectrum-x-configuration \
+    -n nvidia-network-operator -o jsonpath='{.status.nicDevices[*]}' | tr ' ' '\n' | wc -l
+8
+
+$ oc get nicdevices -n nvidia-network-operator -o custom-columns='NAME:.metadata.name,FW:.status.firmwareVersion,MATCH:.status.conditions[?(@.type=="FirmwareConfigMatch")].status'
+NAME                              FW           MATCH
+compute-tray-12-1023-0000-03-00   40.50.1002   True
+compute-tray-12-1023-0002-03-00   40.50.1002   True
+compute-tray-12-1023-0010-03-00   40.50.1002   True
+compute-tray-12-1023-0012-03-00   40.50.1002   True
+compute-tray-3-1023-0000-03-00    40.50.1002   True
+...
 ~~~
 
 ## Configuring NVIDIA GPU Operator
