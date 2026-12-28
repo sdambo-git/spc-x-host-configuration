@@ -433,23 +433,23 @@ operatorgroup.operators.coreos.com/spectrum-x-operators created
 subscription.operators.coreos.com/nfd created
 ~~~
 
-> `installPlanApproval: Manual` requires you to approve the install plan
-> before the operator deploys:
+> **No CSV pin, no config stanza** (matches the live install): the
+> `stable` channel resolves to the current CSV
+> (`nfd.4.22.0-202612201748` on this cluster — the GB300's
+> `nfd.4.21.0` is NOT in this catalog, do not pin it), and
+> `installPlanApproval: Automatic` deploys without a manual install
+> plan step. No `config.nodeSelector` is needed — the masters are all
+> amd64 and the workers untainted, so the operator pod schedules by
+> default (pin it with `node-role.kubernetes.io/worker: ""` only if you
+> prefer worker placement). Verify after applying:
 >
 > ~~~bash
-> $ oc get installplan -n openshift-nfd
-> NAME            CSV                        APPROVAL   APPROVED
-> install-xxxxx   nfd.4.21.0-202611041433    Manual     false
-> $ oc patch installplan install-xxxxx -n openshift-nfd --type merge -p '{"spec":{"approved":true}}'
+> $ oc get csv -n openshift-nfd
+> NAME                       DISPLAY                        VERSION   PHASE
+> nfd.4.22.0-202612201748    Node Feature Discovery Operator 4.22.0   Succeeded
 > ~~~
->
-> The `config` stanza pins the operator pod to the SNO control plane —
-> adapt `kubernetes.io/hostname` for a different cluster (see
-> [Environment](#environment)). The nfd-**worker** pods are unaffected:
-> they target the arm64 trays via the instance's `workerNodeSelector`
-> below.
 
-We need to create the NodeFeatureDiscovery instance custom resource. The settings below match the live instance on cp-7:
+We need to create the NodeFeatureDiscovery instance custom resource. The settings below match the live instance on the b300 (NO `workerNodeSelector` — the GB300's `arch: arm64` pin matches nothing on the amd64 workers):
 
 ~~~bash
 $ oc apply -f config/node-feature-discovery.yaml
@@ -467,10 +467,6 @@ spec:
   enableTaints: false
   operand:
     servicePort: 12000
-    # Restrict workers to the arm64 compute trays - the (amd64) control plane
-    # gets no nfd-worker pods.
-    workerNodeSelector:
-      kubernetes.io/arch: arm64
   prunerOnDelete: false
   topologyUpdater: false
   workerConfig:
@@ -480,11 +476,13 @@ spec:
       sources:
         pci:
           deviceClassWhitelist:
-            - "02"       # network controllers (covers 0200/0207 - BlueField DPUs)
+            - "02"       # network controllers (BlueField DPUs covered by 02)
             - "03"       # display controllers (GPUs)
+            - "0200"     # network controller (the live instance lists these
+            - "0207"     #  explicitly alongside the 02 prefix)
             - "12"       # processing accelerators (NVIDIA devices)
           deviceLabelFields:
-            - "vendor"
+            - vendor
 ~~~
 
 > **`deviceLabelFields: [vendor]` matters** — with the default
@@ -508,7 +506,7 @@ spec:
 > $ oc delete pod -n openshift-nfd -l app=nfd-worker   # bounce to relabel
 > ~~~
 
-Validate the instance is up and running by looking at the pods under the `openshift-nfd` namespace — with the arm64 selector there are exactly **two** workers (one per compute tray):
+Validate the instance is up and running by looking at the pods under the `openshift-nfd` namespace — exactly **two** nfd-worker pods (one per DGX worker):
 
 ~~~bash
 $ oc get pods -n openshift-nfd
@@ -524,9 +522,9 @@ And verify the labels the whole stack depends on:
 
 ~~~bash
 $ oc get nodes -L feature.node.kubernetes.io/pci-15b3.present
-NAME            STATUS   ...   FEATURE.NODE.KUBERNETES.IO/PCI-15B3.PRESENT
-compute-tray-3  Ready    ...   true
-compute-tray-12 Ready    ...   true
+NAME                                        STATUS   ...   FEATURE.NODE.KUBERNETES.IO/PCI-15B3.PRESENT
+dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com Ready    ...   true
+dgx-b300-2.bmas-001.lab.rdu2.dc.redhat.com Ready    ...   true
 ~~~
 
 If everything looks good we can continue onto the next section of the document.
