@@ -4,10 +4,9 @@
 # - channel: stable with NO startingCSV pin — resolves to the current
 #   stable CSV (nfd.4.22.0-202612201748 as verified on this cluster).
 #   Do NOT pin the GB300's nfd.4.21.0 CSV — it is not in this catalog.
-# - NO config stanza: the b300's masters are all amd64 and the workers
-#   untainted, so the operator pod schedules by default (no hostname pin,
-#   no tolerations). Pin with node-role.kubernetes.io/worker: "" only if
-#   you prefer worker placement.
+# - config.nodeSelector pins the OPERATOR pod to the workers
+#   (node-role.kubernetes.io/worker: "") — preferred placement; the
+#   workers are untainted so no tolerations are needed.
 # - installPlanApproval: Automatic — the as-built setting; flip to Manual
 #   if you want to approve install plans yourself.
 apiVersion: v1
@@ -31,6 +30,9 @@ metadata:
   namespace: openshift-nfd
 spec:
   channel: stable
+  config:
+    nodeSelector:
+      node-role.kubernetes.io/worker: ""
   installPlanApproval: Automatic
   name: nfd
   source: redhat-operators

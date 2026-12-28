@@ -433,15 +433,13 @@ operatorgroup.operators.coreos.com/spectrum-x-operators created
 subscription.operators.coreos.com/nfd created
 ~~~
 
-> **No CSV pin, no config stanza** (matches the live install): the
-> `stable` channel resolves to the current CSV
-> (`nfd.4.22.0-202612201748` on this cluster — the GB300's
-> `nfd.4.21.0` is NOT in this catalog, do not pin it), and
-> `installPlanApproval: Automatic` deploys without a manual install
-> plan step. No `config.nodeSelector` is needed — the masters are all
-> amd64 and the workers untainted, so the operator pod schedules by
-> default (pin it with `node-role.kubernetes.io/worker: ""` only if you
-> prefer worker placement). Verify after applying:
+> **No CSV pin** (matches the live install): the `stable` channel resolves
+> to the current CSV (`nfd.4.22.0-202612201748` on this cluster — the
+> GB300's `nfd.4.21.0` is NOT in this catalog, do not pin it), and
+> `installPlanApproval: Automatic` deploys without a manual install plan
+> step. The `config` stanza pins the **operator pod to the workers**
+> (`node-role.kubernetes.io/worker: ""` — no tolerations needed, the
+> workers are untainted). Verify after applying:
 >
 > ~~~bash
 > $ oc get csv -n openshift-nfd
