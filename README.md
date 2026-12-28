@@ -18,7 +18,6 @@
   - [Pull secrets (quay.io, global cluster, NGC staging)](#pull-secrets-quayio-global-cluster-ngc-staging)
   - [Build the DOCA-OVS layered RHCOS image (Phase 0)](#build-the-doca-ovs-layered-rhcos-image-phase-0)
   - [Set Core User Password for Troubleshooting](#set-core-user-password-for-troubleshooting)
-  - [Set Hugepages and IOMMU off](#set-hugepages-and-iommu-off)
   - [Spectrum-X Ethernet Profile](#spectrum-x-ethernet-profile)
   - [NIC Interface Name Template](#nic-interface-name-template)
   - [Selective PCIe ACS policy for GPUDirect (mc-acs-gpudirect)](#selective-pcie-acs-policy-for-gpudirect-mc-acs-gpudirect)
@@ -318,119 +317,6 @@ worker   rendered-worker-d853a15275615906b9d23f4a28e007f4   True      False     
 ~~~
 
 Before completing this section make sure to test that it is possible to login as the core user on the BMC console as the password that was set.
-
-## Set Hugepages and IOMMU off
-> **b300: apply `machine-config/99-hugepages-b300.yaml` instead of this
-> section's file** — the NVIDIA reference set (16384×2M pages per NUMA =
-> 64 GiB, `intel_iommu=on`, `iommu=pt`, `pci=realloc=on`). Do NOT apply
-> the GB300 `config/99-machineconfig-kernel-args-hugepages.yaml` (wrong
-> values for DOCA 3.5 — its 2048-per-NUMA starves the datapath). The
-> `hugetlb-unlock` watcher comes embedded in the Phase 0 pivot MC.
-
-
-This MachineConfig sets the per-NUMA-node 2M hugepages and blacklists `irdma`
-(the Intel RDMA driver must never bind the NVIDIA NICs). Apply it after the
-workers run the custom el10nv image (Phase 0):
-
-~~~bash
-$ oc apply -f config/99-machineconfig-kernel-args-hugepages.yaml
-machineconfig.machineconfiguration.openshift.io/99-kernel-args-hugepages configured
-~~~
-
-This rolls the workers (rebooting one at a time, watch `oc get mcp`).
-
-**What the el10nv kernel requires — do NOT use the classic x86 args:**
-
-- `default_hugepagesz=2M hugepagesz=2M` — the el10nv 64K kernel has **no 1G
-  hugepages**; `hugepagesz=1G hugepages=16` is silently ignored and you boot
-  with zero pages, which kills OVS-DOCA at EAL init
-  (`EAL: Cannot get hugepage information` → ovs-vswitchd fails → kubelet
-  never starts → node stuck NotReady).
-- `hugepages=0:2048,1:2048` — **per-NUMA allocation**. A plain
-  `hugepages=4096` lands every page on node 0; DPDK allocates per socket and
-  the NICs on node 1 then fail (`Cannot allocate ethdev shared data`).
-- `module_blacklist=irdma` — keep, regardless of architecture.
-- ~~`intel_iommu=on iommu=pt pci=realloc=on`~~ — these are x86-only and do
-  nothing on aarch64. The IOMMU arguments on this platform come from the
-  **`os-layer-gb300-rh4nv`** MachineConfig (shipped with the image layer):
-
-  | Argument | Purpose |
-  |---|---|
-  | `iommu.passthrough=1` | identity-mapped DMA (GPUDirect path) |
-  | `iommu.strict=0` | lazy IOVA unmap for performance |
-  | `arm-smmu-v3.disable_bypass=0` | allow SMMU bypass where supported |
-
-  No separate apply is needed for these — they are part of the OS image
-  layer MC applied in Phase 0.
-
-**The complete live kernel argument set on a worker** (for verification):
-
-~~~bash
-$ oc debug node/compute-tray-3 -- chroot /host cat /proc/cmdline | tr ' ' '\n' | grep -E "hugepages|iommu|irdma|smmu|acs"
-module_blacklist=irdma
-default_hugepagesz=2M
-hugepagesz=2M
-hugepages=0:2048,1:2048
-iommu.passthrough=1
-iommu.strict=0
-arm-smmu-v3.disable_bypass=0
-~~~
-
-(the `pci=config_acs=...` argument also appears once the ACS policy from the
-[Selective PCIe ACS policy for GPUDirect](#selective-pcie-acs-policy-for-gpudirect-mc-acs-gpudirect)
-section is applied.)
-
-**Verify the pages landed per node:**
-
-~~~bash
-$ oc debug node/compute-tray-3 -- chroot /host bash -c \
-  'cat /sys/devices/system/node/node*/hugepages/hugepages-2048kB/nr_hugepages'
-2048
-2048
-~~~
-
-### Unlock hugepage *reservations* (the hugetlb-unlock watcher)
-
-Kernel hugepages are only half the story — **cgroup v2 tracks hugepage
-reservations separately from usage**, and `system.slice` starts at **zero**:
-
-~~~bash
-$ oc debug node/compute-tray-3 -- chroot /host cat /sys/fs/cgroup/system.slice/hugetlb.2MB.rsvd.max
-0
-~~~
-
-With `rsvd.max` at 0, `ovs-vswitchd` (a systemd service) cannot *reserve*
-hugepage-backed memory for DPDK: every DOCA port attach then fails with
-`ETHDEV: Cannot allocate ethdev shared data`, xplane crash-loops
-(`Failed to read topology from OVSDB`) and workload pods stick in
-`ContainerCreating`.
-
-**A boot-time oneshot is NOT enough** (verified on the Dec 13 reboot): the
-cgroup files do not exist until kubelet enables the `+hugetlb` controller,
-so a `Before=ovs-vswitchd` oneshot hits ENOENT, fails, and the value later
-materializes as 0. The fix deployed on cp-7 is a tiny **watcher daemon**
-that converges both 2M limit files to `max` every 2 seconds, forever — it
-wins no matter when the value appears.
-
-Deploy it on **each worker**:
-
-~~~bash
-$ oc debug node/compute-tray-3  -- chroot /host bash -s < config/hugetlb-unlock/deploy.sh
-$ oc debug node/compute-tray-12 -- chroot /host bash -s < config/hugetlb-unlock/deploy.sh
-~~~
-
-(files: `config/hugetlb-unlock/{hugetlb-unlock.service,hugetlb-unlock-watch.sh}`;
-deployed per-node, not as a MachineConfig — re-run the deploy after any node
-reprovision.)
-
-Verify, especially after a reboot:
-
-~~~bash
-$ oc debug node/compute-tray-3 -- chroot /host bash -c \
-  'systemctl is-active hugetlb-unlock && cat /sys/fs/cgroup/system.slice/hugetlb.2MB.rsvd.max'
-active
-max
-~~~
 
 ## Spectrum-X Ethernet Profile
 
@@ -1422,7 +1308,7 @@ roce_r0 roce_r1 roce_r2 roce_r3 ...        # rail PFs renamed at boot
 > unit (create the wants-symlink manually once if needed).
 
 > **Hugepages are a prerequisite**: OVS-DOCA EAL init needs the per-NUMA 2M
-> pages (see [Set Hugepages and IOMMU off](#set-hugepages-and-iommu-off)).
+> pages (see [Phase 0](#build-the-doca-ovs-layered-rhcos-image-phase-0)).
 
 Before we configure OVS Offload let's disable Mellanox plugin.
 
@@ -2046,7 +1932,7 @@ usually mean a host problem, not the fabric. Check, in order:
    ([Selective PCIe ACS policy](#selective-pcie-acs-policy-for-gpudirect-mc-acs-gpudirect)).
 4. `systemctl is-active hugetlb-unlock` and
    `cat /sys/fs/cgroup/system.slice/hugetlb.2MB.rsvd.max` → `max`
-   ([Set Hugepages and IOMMU off](#set-hugepages-and-iommu-off)).
+   ([Phase 0](#build-the-doca-ovs-layered-rhcos-image-phase-0)).
 5. `grep -i locked /proc/$(pidof ovs-vswitchd)/limits` → unlimited
    ([Increase memlock Limit for RDMA](#increase-memlock-limit-for-rdma)).
 
@@ -2055,7 +1941,7 @@ usually mean a host problem, not the fabric. Check, in order:
 | Symptom | Cause → fix |
 |---|---|
 | NCCL init fails `mlx5dv_reg_dmabuf_mr ... error 524` | nvidia-peermem not loaded, or ACS topology broken → `rdma_topo check`, reload peermem; escape hatch: `NCCL_IB_DATA_DIRECT=0` |
-| `ETHDEV: Cannot allocate ethdev shared data`, xplane `Failed to read topology from OVSDB`, pods stuck `ContainerCreating` after a boot | hugetlb `rsvd.max` reverted to 0 → the [hugetlb-unlock watcher](#set-hugepages-and-iommu-off) |
+| `ETHDEV: Cannot allocate ethdev shared data`, xplane `Failed to read topology from OVSDB`, pods stuck `ContainerCreating` after a boot | hugetlb `rsvd.max` reverted to 0 → the hugetlb-unlock watcher (embedded in the Phase 0 pivot MC) |
 | doca attach `Error attaching ... to DPDK / Invalid argument`, `OF port ... state is not up` persists while xplane is healthy | wedged NIC → PCI remove + rescan (proven on tray-3 rail1 & rail2): `oc debug node/<node> -- chroot /host bash -c "echo 1 > /sys/bus/pci/devices/<BDF>/remove; echo 1 > /sys/bus/pci/rescan"` — the nic-configuration-daemon re-applies and the udev renames fire on re-add |
 | Pod attach fails: `multiple rows in Interface table ... identical values (eth_rN_p0_0) for index on column name` | orphaned OVSDB VF-representor rows from failed attaches → on the node: `for n in eth_r0_p0_0 eth_r1_p0_0 eth_r2_p0_0 eth_r3_p0_0; do for b in br-rail-rail0 br-rail-rail1 br-rail-rail2 br-rail-rail3 br-xplane; do sudo ovs-vsctl --if-exists del-port $b $n; done; sudo ovs-vsctl --if-exists destroy Interface $n; done` |
 | Node stuck `SchedulingDisabled`; NCO logs `FirmwareError "MAX_ACC_OUT_READ ... skipping it"` | `MAX_ACC_OUT_READ` is an operator builtin unsupported by FW 40.50.1002 — the NodeMaintenance uncordon step doesn't fire → `oc adm uncordon <node>`. Harmless, recurs. It can also wedge the sriov drain state machine (pool `InProgress` forever) → recycle the node's config-daemon pod ([rail pool gotchas](#apply-the-spectrumxrailpoolconfig-rails)) |
