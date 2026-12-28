@@ -87,7 +87,7 @@ spec:
         - name: sdambo-pull-secret
       containers:
         - name: nvidiatools-workload
-          image: quay.io/redhat_emp1/ecosys-nvidia/nvidia-tools:el9-arm64-0.3.1
+          image: quay.io/redhat_emp1/ecosys-nvidia/nvidia-tools:el9-amd64-0.3.1
           imagePullPolicy: IfNotPresent
           env:
             - name: INSTALL_RDMA_TOOLS
