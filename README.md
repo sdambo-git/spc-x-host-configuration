@@ -1013,8 +1013,8 @@ Two CRs are needed — a **source** (where to get the firmware) and a
 
 ~~~bash
 $ oc apply -f config/nicfirmware.yaml
-nicfirmwaresource.configuration.net.nvidia.com/gb300-connectx8-40-50-1002 created
-nicfirmwaretemplate.configuration.net.nvidia.com/gb300-connectx8-fw created
+nicfirmwaresource.configuration.net.nvidia.com/b300-connectx8-40-51-2014 created
+nicfirmwaretemplate.configuration.net.nvidia.com/b300-connectx8-fw created
 ~~~
 
 ~~~yaml
@@ -1022,7 +1022,7 @@ nicfirmwaretemplate.configuration.net.nvidia.com/gb300-connectx8-fw created
 apiVersion: configuration.net.nvidia.com/v1alpha1
 kind: NicFirmwareSource
 metadata:
-  name: b300-connectx8-40-50-1002
+  name: b300-connectx8-40-51-2014
   namespace: nvidia-network-operator
 spec:
   binUrlSources:
@@ -1036,9 +1036,9 @@ metadata:
   namespace: nvidia-network-operator
 spec:
   nicSelector:
-    nicType: "1023"             # ConnectX-8 SuperNIC for GB300
+    nicType: "1023"             # ConnectX-8 SuperNIC (P6612_Ax, B300-integrated)
   template:
-    nicFirmwareSourceRef: b300-connectx8-40-50-1002
+    nicFirmwareSourceRef: b300-connectx8-40-51-2014
     updatePolicy: Update
 ~~~
 
@@ -1049,49 +1049,54 @@ spec:
 
 ### Prerequisites (before applying)
 
-1. **Firmware binary** in `/home/nfs-share/nic-fw-storage/` on the bastion
-2. **fw-http.service** running on the bastion — a systemd unit serving the
-   NFS share on port 8000, bound to `172.16.0.1` (the bastion's **eth1**
-   secondary interface, the one the workers reach for firmware downloads):
+1. **The firmware zip** in `/home/nfs-share/nic-fw-storage/` on
+   `nvd-srv-39`:
+   `fw-ConnectX8-rel-40_51_2014-P6612_Ax-UEFI-14.43.19-FlexBoot-3.9.101.signed.bin.zip`
+   (the P6612 build for the B300-integrated CX8 — PSID `NVD0000000072`)
+2. **fw-http.service** running on `nvd-srv-39` — a systemd unit serving the
+   NFS share on port 8000 with python's http.server (created and verified
+   reachable from the workload pods):
    ```bash
    sudo tee /etc/systemd/system/fw-http.service <<'EOF'
    [Unit]
    Description=ConnectX-8 firmware HTTP source for the NCO
    After=network.target
    [Service]
-   ExecStart=/usr/bin/python3 -m http.server 8000 --directory /home/nfs-share/nic-fw-storage --bind 172.16.0.1
+   ExecStart=/usr/bin/python3 -m http.server 8000 --directory /home/nfs-share/nic-fw-storage --bind 0.0.0.0
    Restart=always
    [Install]
    WantedBy=multi-user.target
    EOF
    sudo systemctl enable --now fw-http.service
    ```
-   Verify the interface exists and the server is reachable from a worker:
+   Verify from a workload pod (the URL that goes into `binUrlSources`):
    ```bash
-   $ ip -o addr show | grep 172.16.0.1
-   3: eth1    inet 172.16.0.1/23 brd 172.16.1.255 scope global eth1
-
-   $ oc debug node/compute-tray-3 -- chroot /host curl -sI --max-time 5 \
-       http://172.16.0.1:8000/ | head -1
+   $ oc exec -n default ds/nvidiatools-workload -- curl -sI --max-time 5 \
+       http://nvd-srv-39.nvidia.eng.rdu2.dc.redhat.com:8000/ | head -1
    HTTP/1.0 200 OK
    ```
 3. **`nic-fw-storage-pvc` bound** (see `config/nfs-pv-pvc.yaml`) — the NCO
-   mounts it at `/nic-firmware` to cache the downloaded firmware
+   mounts it at `/nic-firmware` to cache the downloaded firmware. Note this
+   server uses a **plain export** — the PV path is the absolute
+   `/home/nfs-share/nic-fw-storage` (the GB300 bastion's fsid=0 root export
+   needed the relative form; do not mix them up).
 
-> **GOTCHA**: the fw-http docroot must be `chown 65532:0` (not `root:root`)
-> or the NicFirmwareSource provisioning fails with permission errors:
+> **GOTCHA**: the share must be writable by **uid 65532** (the NCO
+> controller's uid) or the NicFirmwareSource provisioning fails with
+> permission errors. Verified on the b300 (2026-12-28):
 > ```
 > sudo chown -R 65532:0 /home/nfs-share/nic-fw-storage
+> # test: setpriv --reuid 65532 --regid 0 --clear-groups touch <share>/.t
 > ```
 
 ### Verify
 
 ~~~bash
-$ oc get nicfirmwaresource gb300-connectx8-40-50-1002 -n nvidia-network-operator
+$ oc get nicfirmwaresource b300-connectx8-40-51-2014 -n nvidia-network-operator
 # status.state must be: Success (firmware extracted into the PVC)
 
 $ oc get nicdevices -n nvidia-network-operator -o custom-columns='NAME:.metadata.name,FW:.status.firmwareVersion,MATCH:.status.conditions[?(@.type=="FirmwareConfigMatch")].status'
-# FW moves to 40.50.1002 and MATCH to True as the NCO flashes
+# FW moves to 40.51.2014 and MATCH to True as the NCO flashes
 # (one node at a time, via a Maintenance Operator cycle)
 ~~~
 

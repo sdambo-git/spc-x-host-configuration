@@ -1,3 +1,10 @@
+# NFS PV + PVC backing the NIC firmware storage for the b300 cluster.
+# Verified live: the PV is Bound on the b300 (nvd-srv-39 share, mount +
+# uid-65532 write both tested OK, 2026-12-28).
+#
+# NOTE: this server uses a PLAIN export of /home/nfs-share — the path is
+# the ABSOLUTE form. (The GB300 bastion used an fsid=0 NFSv4 root export,
+# which needed the relative form /nic-fw-storage — do not mix them up.)
 apiVersion: v1
 kind: PersistentVolume
 metadata:
@@ -11,8 +18,8 @@ spec:
   mountOptions:
     - nfsvers=4.1
   nfs:
-    server: 172.16.0.1
-    path: /nic-fw-storage        # NFSv4-relative path (v4 root = /home/nfs-share on the bastion)
+    server: nvd-srv-39.nvidia.eng.rdu2.dc.redhat.com
+    path: /home/nfs-share/nic-fw-storage
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
