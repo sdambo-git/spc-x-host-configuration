@@ -1,11 +1,17 @@
-# NicClusterPolicy for the cp-7 Spectrum-X stack
-# Matches the live cluster (verified 2026-12-16).
+# NicClusterPolicy for the b300 Spectrum-X stack. Apply AFTER the NNO helm
+# install (single release with the embedded SR-IOV subchart — see
+# config/values.yaml).
 #
 # CRITICAL: do NOT add ofedDriver or secondaryNetwork stanzas.
-#   - MOFED is baked into the node OS image (see image-build/) — an
-#     ofedDriver stanza tries to deploy a driver container with no DTK
-#     for the custom el10nv kernel, which fails and blocks everything.
-#   - The SR-IOV helm chart provides the CNI plugins (ovs-cni, rdma-cni).
+#   - This stack carries NO MOFED kernel modules — the DOCA userspace comes
+#     with the node OS image (Phase 0) and Spectrum-X runs on the stock
+#     RHCOS kernel. An ofedDriver stanza deploys a MOFED driver container
+#     against the stock kernel, which fails and blocks everything.
+#   - The embedded SR-IOV operator (NNO subchart) provides the CNI plugins
+#     (ovs-cni, rdma-cni).
+#
+# No imagePullSecrets: the nvcr.io/nvidia registries are public, and this
+# cluster has no ngc-secret — referencing a missing secret breaks the pulls.
 #
 # Version alignment: network-operator-v26.7.1 matches the NNO helm chart
 # (26.7.1 from NGC). The xplane image (3.5.0041) is the DOCA version from
@@ -15,9 +21,6 @@ kind: NicClusterPolicy
 metadata:
   name: nic-cluster-policy
 spec:
-  global:
-    imagePullSecrets:
-      - ngc-secret            # only needed for nvcr.io/nvstaging (pre-release)
   nodeAffinity:
     requiredDuringSchedulingIgnoredDuringExecution:
       nodeSelectorTerms:

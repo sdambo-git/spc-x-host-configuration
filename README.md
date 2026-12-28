@@ -19,13 +19,12 @@
   - [Build the DOCA-OVS layered RHCOS image (Phase 0)](#build-the-doca-ovs-layered-rhcos-image-phase-0)
   - [Set Core User Password for Troubleshooting](#set-core-user-password-for-troubleshooting)
   - [Spectrum-X Ethernet Profile](#spectrum-x-ethernet-profile)
-  - [NIC Interface Name Template](#nic-interface-name-template)
   - [Selective PCIe ACS policy for GPUDirect (mc-acs-gpudirect)](#selective-pcie-acs-policy-for-gpudirect-mc-acs-gpudirect)
   - [Increase memlock Limit for RDMA](#increase-memlock-limit-for-rdma)
   - [Configuring NFD Operator](#configuring-nfd-operator)
-  - [Configuring SRIOV Operator](#configuring-sriov-operator)
   - [Configuring NVIDIA Network Operator](#configuring-nvidia-network-operator)
   - [Configuring NVIDIA Maintenance Operator](#configuring-nvidia-maintenance-operator)
+  - [NIC Interface Name Template](#nic-interface-name-template)
   - [Configuring Nic Firmware](#configuring-nic-firmware)
   - [Nic Configuration Template](#nic-configuration-template)
   - [Configuring NVIDIA GPU Operator](#configuring-nvidia-gpu-operator)
@@ -527,9 +526,18 @@ dgx-b300-2.bmas-001.lab.rdu2.dc.redhat.com Ready    ...   true
 
 If everything looks good we can continue onto the next section of the document.
 
-## Configuring SRIOV Operator
+## Configuring NVIDIA Network Operator
 
-On cp-7 the NVIDIA Network Operator and NVIDIA's SR-IOV operator are installed as **two separate helm releases** (both into the `nvidia-network-operator` namespace) from the NGC helm repository. This replaces the OLM-based `openshift-sriov-network-operator` deployment — do NOT use the OLM operator for this cluster.
+The NVIDIA Network Operator is installed as a **single helm release** (not
+OLM) from the NGC helm repository, into the `nvidia-network-operator`
+namespace (the NVIDIA guide's default is `network-operator` — this cluster
+uses `nvidia-network-operator` because the firmware PVC and all the CRs
+below live there). The release embeds the SR-IOV Network Operator
+(`sriovNetworkOperator.enabled: true`) — there is no separate
+`sriov-network-operator` helm release and no OLM
+`openshift-sriov-network-operator` subscription on this cluster. NFD and the
+Maintenance Operator stay out of the release — both come from OpenShift OLM
+(see their own sections).
 
 Add the NGC helm repository:
 
@@ -538,130 +546,102 @@ $ helm repo add nvidia https://helm.ngc.nvidia.com/nvidia
 $ helm repo update
 ~~~
 
-Install the NVIDIA SR-IOV operator (separate from the NNO chart) with the
-`nvidia-sriov-values.yaml` values file from this repository. This sets the
-image list (all `network-operator-v26.7.0`, including the **DOCA-aware
-ovs-cni**), the config-daemon node selector (NFD labels + NIC-config wait
-labels), the feature gates, and disables the mellanox plugin (the
-Nic-Configuration operator owns NIC config on this stack):
+Install the operator with the values file from this repository:
 
 ~~~bash
-$ helm install sriov-network-operator -n nvidia-network-operator \
-    --create-namespace \
-    --version 0.1.0 \
-    --values nvidia-sriov-values.yaml \
-    nvidia/sriov-network-operator
-~~~
-
-The values file (`config/nvidia-sriov-values.yaml`):
-
-~~~yaml
-images:
-  operator: nvcr.io/nvidia/mellanox/sriov-network-operator:network-operator-v26.7.0
-  sriovConfigDaemon: nvcr.io/nvidia/mellanox/sriov-network-operator-config-daemon:network-operator-v26.7.0
-  sriovDevicePlugin: nvcr.io/nvidia/mellanox/sriov-network-device-plugin:network-operator-v26.7.0
-  sriovCni: nvcr.io/nvidia/mellanox/sriov-cni:network-operator-v26.7.0
-  ibSriovCni: nvcr.io/nvidia/mellanox/ib-sriov-cni:network-operator-v26.7.0
-  ovsCni: nvcr.io/nvidia/mellanox/ovs-cni-plugin:network-operator-v26.7.0
-  rdmaCni: nvcr.io/nvidia/mellanox/rdma-cni:network-operator-v26.7.0
-  webhook: nvcr.io/nvidia/mellanox/sriov-network-operator-webhook:network-operator-v26.7.0
-  sriovDraDriver: nvcr.io/nvidia/mellanox/dra-driver-sriov:network-operator-v26.7.0
-  resourcesInjector: ghcr.io/k8snetworkplumbingwg/network-resources-injector:v1.7.0
-
-operator:
-  clusterType: openshift
-  cniBinPath: /var/lib/cni/bin
-  resourcePrefix: nvidia.com
-
-sriovOperatorConfig:
-  deploy: true
-  configurationMode: daemon
-  configDaemonNodeSelector:
-    feature.node.kubernetes.io/pci-15b3.sriov.capable: "true"
-    network.nvidia.com/operator.mofed.wait: "false"
-    network.nvidia.com/operator.nic-configuration.wait: "false"
-    node-role.kubernetes.io/worker: ""
-  featureGates:
-    manageSoftwareBridges: true
-  disablePlugins:
-  - mellanox
-~~~
-
-Validate that the operator pods are running under the `nvidia-network-operator` namespace (not `openshift-sriov-network-operator`):
-
-~~~bash
-$ oc get pods -n nvidia-network-operator | grep sriov
-sriov-network-operator-6f7db94664-wn4f7   1/1     Running   0          69m
-sriov-network-config-daemon-xxxxx         1/1     Running   0          5m
-sriov-device-plugin-xxxxx                 1/1     Running   0          5m
-~~~
-
-> **Why the helm-based NVIDIA operator?** The DOCA-aware `ovs-cni-plugin`
-> (image above) understands `interface_type: doca` in the NetworkAttachmentDefinitions
-> — the OLM-based operator ships the plain community ovs-cni which does not.
-> The chart also aligns the operator version to the NNO version
-> (`network-operator-v26.7.0`) so they deploy as a matched pair.
-
-> **Note on the `imagePullSecrets`**: the values file carries
-> `imagePullSecrets: [ngc-secret]` for access to private NGC staging images —
-> all the `nvcr.io/nvidia` registries are public, so it works without, but keep
-> it if you ever pull from `nvcr.io/nvstaging`.
-
-If everything looks good we can move onto the next section of the document.
-
-## Configuring NVIDIA Network Operator
-
-The NVIDIA Network Operator is installed as a helm release (not OLM) from the
-NGC helm repository, into the `nvidia-network-operator` namespace. The
-SR-IOV operator chart installs into the same namespace (see the previous
-section) — they run as a matched pair with NFD/SR-IOV/maintenance components
-**disabled** in the NNO values (those are handled by the dedicated helm
-charts and OLM operators on this cluster):
-
-~~~bash
-$ helm install network-operator -n nvidia-network-operator \
-    --create-namespace \
+$ helm install network-operator nvidia/network-operator \
+    --namespace nvidia-network-operator --create-namespace \
     --version 26.7.1 \
-    --values values.yaml \
-    nvidia/network-operator
+    --values config/values.yaml \
+    --wait
 ~~~
 
-The values file (`config/values.yaml`) — everything else is disabled and
-deployed separately:
+The values file (`config/values.yaml`):
 
 ~~~yaml
 nfd:
-  enabled: false                 # OpenShift NFD operator is used instead
+  enabled: false                   # OpenShift NFD operator (OLM) is used instead
 sriovNetworkOperator:
-  enabled: false                 # NVIDIA's SR-IOV helm chart is used instead
+  enabled: true                    # SR-IOV operator embedded in this release
 maintenanceOperator:
-  enabled: false                 # OLM maintenance operator is used instead
+  enabled: false                   # OLM maintenance operator is used instead
+sriov-network-operator:            # values for the embedded SR-IOV subchart
+  operator:
+    clusterType: openshift         # subchart default is "kubernetes" (vanilla k8s)
+    cniBinPath: /var/lib/cni/bin   # the OpenShift CNI bin dir (default /opt/cni/bin)
+  sriovOperatorConfig:
+    deploy: true
+    configDaemonNodeSelector:
+      network.nvidia.com/operator.nic-configuration.wait: "false"
+    featureGates:
+      manageSoftwareBridges: true
+      dynamicResourceAllocation: true
+    disablePlugins:
+      - mellanox
 ~~~
 
-> **Why this split?** Each component comes from its canonical source (NFD and
-> NMState from OpenShift OLM, SR-IOV from NVIDIA's chart so the DOCA-aware
-> ovs-cni ships, maintenance from OLM) while NNO orchestrates the NIC stack
-> (NicClusterPolicy, Spectrum-X operator, Nic Configuration operator, nv-ipam).
+The SR-IOV knobs:
 
-Verify:
+- **`manageSoftwareBridges`** lets the SR-IOV Network Operator manage the OVS
+  software bridges that the Spectrum-X Ethernet data path needs.
+- **`dynamicResourceAllocation`** is required only for Dynamic Resource
+  Allocation (DRA) workloads — omit it if you allocate VFs through the
+  device plugin.
+- **`disablePlugins: [mellanox]`** hands SuperNIC firmware, NV config and
+  SR-IOV enablement to the NIC Configuration Operator. Leaving the SR-IOV
+  operator's own Mellanox plugin enabled would configure the same state
+  twice and cause the configuration to flap.
+- **`configDaemonNodeSelector`** makes the SR-IOV config daemon wait for the
+  NIC Configuration Operator to finish per-node firmware and NIC
+  configuration before it touches VFs.
+
+> **GOTCHA — the `mofed.wait` label**: helm merges `configDaemonNodeSelector`
+> with the chart defaults, so the rendered `SriovOperatorConfig` also
+> requires `network.nvidia.com/operator.mofed.wait=false`. That label is
+> normally set by the NNO's MOFED driver — this stack has no MOFED (the
+> DOCA userspace is in the node image), so nothing ever sets it and the
+> config daemon would stay Pending forever. Both DGX workers already carry
+> it; if a node does not:
+>
+> ~~~bash
+> $ oc label node <name> network.nvidia.com/operator.mofed.wait=false
+> ~~~
+>
+> The masters carry none of these labels, so the daemon only ever runs on
+> the two DGX workers.
+
+> **GOTCHA — OpenShift overrides**: the subchart defaults are
+> `clusterType: kubernetes` and `cniBinPath: /opt/cni/bin` (vanilla k8s).
+> On OpenShift the CNI binaries live in `/var/lib/cni/bin` — without the
+> `operator:` overrides in the values above, the config daemon copies the
+> CNI plugins to a directory the kubelet never reads.
+
+> No image overrides are needed: the embedded subchart defaults to the
+> matched `nvcr.io/nvidia/mellanox/...:network-operator-v26.7.1` image set —
+> including the **DOCA-aware ovs-cni** that understands `interface_type:
+> doca` in the NetworkAttachmentDefinitions. The `nvcr.io/nvidia` registries
+> are public — no pull secret needed unless you pull from `nvcr.io/nvstaging`.
+
+Verify the release:
 
 ~~~bash
-$ helm list -A
-NAME                    NAMESPACE                STATUS   CHART
-network-operator        nvidia-network-operator  deployed network-operator-26.7.1
-sriov-network-operator  nvidia-network-operator  deployed sriov-network-operator-0.1.0
+$ helm list -n nvidia-network-operator
+NAME               NAMESPACE                STATUS   CHART
+network-operator   nvidia-network-operator  deployed network-operator-26.7.1
 
 $ oc get pods -n nvidia-network-operator
 NAME                                       READY   STATUS    RESTARTS   AGE
 network-operator-xxxxx                     1/1     Running   0          5m
-nic-configuration-operator-xxxxx           1/1     Running   0          5m
-nv-ipam-controller-xxxxx                   1/1     Running   0          5m
-spectrum-x-flowcontroller-xxxxx            1/1     Running   0          5m
+sriov-network-operator-xxxxx               1/1     Running   0          4m
+sriov-network-config-daemon-xxxxx          1/1     Running   0          4m
 ~~~
 
-With the NVIDIA Network operator up we need to create the NicClusterPolicy custom resource file. The NicClusterPolicy contains all the sub-components that NVIDA Network Operator can deploy.  It is used to deploy DOCA MOFED, Spectrum-X Operator and Nic Configuration Operator.  
+(The `nic-configuration-operator`, `nv-ipam` and `spectrum-x` pods appear
+later — they are deployed by the NicClusterPolicy below.)
 
-Before we can setup our NicClusterPolicy we need to create a persistent volume claim for the Nic firmware to reside which will be referenced in our NicClusterPolicy. The PVC uses an NFS share from the bastion (the same share that serves the firmware HTTP source). The PV/PVC pair uses **no StorageClass** — the PVC binds directly to the PV via `volumeName`.
+With the NVIDIA Network operator up we need to create the NicClusterPolicy custom resource file. The NicClusterPolicy contains all the sub-components that the NVIDIA Network Operator can deploy. It is used to deploy the Spectrum-X Operator and the Nic Configuration Operator (this stack deliberately carries no MOFED — see the CRITICAL note below).  
+
+Before we can setup our NicClusterPolicy we need to create a persistent volume claim for the Nic firmware to reside which will be referenced in our NicClusterPolicy. The PVC uses an NFS share from `nvd-srv-39` — the same share that serves the firmware HTTP source on port 8000 (see [Configuring Nic Firmware](#configuring-nic-firmware)). The PV/PVC pair uses **no StorageClass** — the PVC binds directly to the PV via `volumeName`.
 
 The combined PV+PVC file is in `config/nfs-pv-pvc.yaml`:
 
@@ -685,8 +665,8 @@ spec:
   mountOptions:
     - nfsvers=4.1
   nfs:
-    server: 172.16.0.1          # the bastion (see firmware-storage section)
-    path: /nic-fw-storage       # NFSv4-relative (v4 root = /home/nfs-share on the bastion)
+    server: nvd-srv-39.nvidia.eng.rdu2.dc.redhat.com
+    path: /home/nfs-share/nic-fw-storage    # plain export — absolute path (not an fsid=0 relative form)
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -703,11 +683,13 @@ spec:
 ~~~
 
 > **Adjust for your environment**: `server` must point to your NFS host and
-> `path` to the NFS export. The example uses the bastion's secondary
-> interface (`172.16.0.1`) which also serves the firmware HTTP source on
-> port 8000. The `nfsvers=4.1` mount option is required for the NFSv4
-> relative path. Reclaim policy is `Retain` — the firmware data survives
-> even if the PVC is deleted.
+> `path` to the NFS export. Here it is the nvd-srv-39 share that also serves
+> the firmware HTTP source on port 8000; this server uses a **plain export**,
+> so the path is the absolute `/home/nfs-share/nic-fw-storage` (an `fsid=0`
+> NFSv4 root export would need the relative form instead). Reclaim policy is
+> `Retain` — the firmware data survives even if the PVC is deleted. The share
+> must also be writable by uid 65532 (the NCO controller extracts the
+> firmware into it).
 
 Validate the PV is in place and the PVC is bound:
 
@@ -721,7 +703,7 @@ NAME                 STATUS   VOLUME               CAPACITY   ACCESS MODES   STO
 nic-fw-storage-pvc   Bound    nfs-nic-fw-storage   10Gi       RWX                           <unset>                 13s
 ~~~
 
-Now we can generate the NicClusterPolicy for our cluster. The file is in `config/nicclusterpolicy.yaml` — it matches the live cluster exactly:
+Now we can generate the NicClusterPolicy for our cluster. The file is in `config/nicclusterpolicy.yaml`:
 
 ~~~bash
 $ oc apply -f config/nicclusterpolicy.yaml
@@ -734,9 +716,6 @@ kind: NicClusterPolicy
 metadata:
   name: nic-cluster-policy
 spec:
-  global:
-    imagePullSecrets:
-      - ngc-secret
   nodeAffinity:
     requiredDuringSchedulingIgnoredDuringExecution:
       nodeSelectorTerms:
@@ -774,21 +753,22 @@ spec:
 ~~~
 
 > **CRITICAL — do NOT add `ofedDriver` or `secondaryNetwork` stanzas.**
-> MOFED is baked into the node OS image (Phase 0, see `image-build/`) —
-> adding an `ofedDriver` stanza makes the NNO try to deploy a DOCA driver
-> container that has no DTK for the custom el10nv kernel, which fails and
-> blocks ALL other components from deploying. The SR-IOV helm chart already
-> provides the CNI plugins (ovs-cni, rdma-cni, etc.).
+> This stack carries NO MOFED kernel modules — the DOCA userspace comes with
+> the node OS image (Phase 0) and Spectrum-X runs on the stock RHCOS kernel.
+> An `ofedDriver` stanza makes the NNO try to deploy a MOFED driver container
+> against the stock kernel, which fails and blocks ALL other components from
+> deploying. The embedded SR-IOV operator already provides the CNI plugins
+> (ovs-cni, rdma-cni, etc.).
 
 > **Version alignment**: all `network-operator-v26.7.1` versions match the
-> NNO helm chart version (26.7.1 from Phase 4). The `xplane` image
+> NNO helm chart version (26.7.1, installed above). The `xplane` image
 > (3.5.0041) is the DOCA version from `nvcr.io/nvidia/doca` — it programs
 > the hardware flows on br-xplane and is managed by the spectrum-x operator.
 
-> **`ngc-secret`** under `imagePullSecrets`: needed only if pulling from
-> `nvcr.io/nvstaging` (pre-release). The public `nvcr.io/nvidia` registries
-> don't require it. Keep the reference if you have staging builds; remove it
-> otherwise.
+> **No `imagePullSecrets`**: needed only if pulling from `nvcr.io/nvstaging`
+> (pre-release). The public `nvcr.io/nvidia` registries don't require a
+> secret, and referencing one that does not exist breaks the pulls — this
+> cluster has no `ngc-secret`, so the stanza is omitted.
 
 We can validate the NicClusterPolicy by looking at the running pods.
 
@@ -1315,10 +1295,10 @@ roce_r0 roce_r1 roce_r2 roce_r3 ...        # rail PFs renamed at boot
 
 Before we configure OVS Offload let's disable Mellanox plugin.
 
-> **Note**: this is already done by the SR-IOV helm chart values
-> (`disablePlugins: [mellanox]` in `config/nvidia-sriov-values.yaml`) — this
-> is a no-op if you installed the operator via helm as documented above.
-> The namespace reference is also updated to `nvidia-network-operator`.
+> **Note**: this is already set at install time by the NNO values
+> (`disablePlugins: [mellanox]` in `config/values.yaml`, embedded SR-IOV
+> subchart) — this patch is a no-op if you installed the operator as
+> documented in the Network Operator section.
 
 ~~~bash
 $ oc patch sriovoperatorconfigs.sriovnetwork.openshift.io -n nvidia-network-operator default --patch '{ "spec": { "disablePlugins": ["mellanox"] } }' --type='merge'
