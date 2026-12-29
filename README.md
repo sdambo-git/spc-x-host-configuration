@@ -845,7 +845,10 @@ nic-cluster-policy   ready
 > otherwise); and the `nic-configuration-daemon` crash-loops with
 > `timed out waiting for cache to be synced for Kind NodeMaintenance`
 > until the **Maintenance Operator** (next section) provides that CRD —
-> expect it until the NMO is installed.
+> expect it until the NMO is installed. The `sriov-network-config-daemon`
+> pods also disappear while MOFED and NIC configuration deploy (the wait
+> labels flip to `true` and the DaemonSet unschedules); they return once
+> both labels are `false` again.
 
 ## Configuring NVIDIA Maintenance Operator
 
