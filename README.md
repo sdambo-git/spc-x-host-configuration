@@ -1033,21 +1033,66 @@ interfaces on both workers are renamed to:
 >    nothing.
 > 3. Only then apply this file.
 
-> **GOTCHAS:**
-> - **This CR is deleted if the NicClusterPolicy is deleted** (operator
->    cleanup cascade) — re-apply it after any NCP recreation.
-> - **RDMA renames**: the daemon's udev rule (`10-nic-rdma-interface-naming.rules`)
->    calls `/usr/bin/rdma`, which does NOT exist on RHCOS (iproute2 is
->    `/usr/sbin/rdma` — verified on 9.8) — the rule silently fails at every
->    boot. The
->    netdev renames use udev `NAME=` and work fine. The durable fix is
->    `config/mc-rdma-rename.yaml` (the boot-time script that rewrites the
->    operator's own mapping into a corrected udev rule + converges existing
->    devices), applied in the OVS Offload section.
-> - **Verify the rail order against the switch cabling** before applying —
->    the BDFs are hardware-specific (verified identical on both workers:
->    `17, 39, 5f, 70, 97, b9, dc, ed`) and rails 0-7 below follow ascending
->    BDF order. Get them from `lspci | grep CX8` on a worker node.
+> **This CR is deleted if the NicClusterPolicy is deleted** (operator cleanup
+> cascade) — re-apply it after any NCP recreation. And **verify the rail
+> order against the switch cabling** before applying: the BDFs are
+> hardware-specific (verified identical on both workers: `17, 39, 5f, 70,
+> 97, b9, dc, ed`) and rails 0-7 follow ascending BDF order — get them with
+> `lspci | grep CX8` on a worker node.
+
+### The RDMA names (`roce_rN`) need one extra step on RHCOS
+
+The netdev renames above land live (udev `NAME=`). The RDMA renames do not:
+the operator's rule (`/etc/udev/rules.d/10-nic-rdma-interface-naming.rules`)
+calls `/usr/bin/rdma`, which does not exist on RHCOS (iproute2 is
+`/usr/sbin/rdma`) — the rule silently never fires and the RDMA devices keep
+their default `mlx5_N` names. This blocks the rails flow: the NicDevice CRs
+report `InterfaceNameApplied=False`, the controller keeps
+`network.nvidia.com/operator.nic-configuration.wait=true`, and the SR-IOV
+daemons unschedule.
+
+Check the gap right after applying the template:
+
+~~~bash
+$ oc debug node/<worker> -- chroot /host ls /sys/class/infiniband/
+mlx5_0  mlx5_1  mlx5_10  ...  mlx5_9     # default names — RDMA renames didn't fire
+~~~
+
+The fix is `config/mc-rdma-rename.yaml`: a worker MachineConfig whose
+boot-time unit rewrites the operator's own mapping into a corrected rule
+(`/usr/sbin/rdma`, `ACTION=="add|change"` — needed under hwplb, where the
+per-PF `mlx5_N` devices are later replaced by one bonded `mlx5_bond_N` per
+card) and converges devices that already exist:
+
+~~~bash
+$ oc apply -f config/mc-rdma-rename.yaml
+machineconfig.machineconfiguration.openshift.io/99-worker-spectrum-x-rdma-rename created
+~~~
+
+The MCO rolls it out worker-by-worker — **each worker reboots once**. Watch
+the pool until `UPDATED=2, UPDATING=0` (MOFED and everything else come back
+on their own):
+
+~~~bash
+$ oc get machineconfigpool worker
+NAME    CONFIG              UPDATED   UPDATING   DEGRADED
+worker  rendered-worker-…   0         2          False
+~~~
+
+After both workers are back, the rail names are in place:
+
+~~~bash
+$ oc debug node/<worker> -- chroot /host ls /sys/class/infiniband/ | grep roce
+roce_r0  roce_r1  roce_r2  roce_r3  roce_r4  roce_r5  roce_r6  roce_r7
+~~~
+
+The CX-7 and BlueField-3 are not part of the template — they keep their
+default `mlx5_N` names.
+
+> **ORDERING**: the unit runs at boot and is a no-op until the operator's
+> mapping rule exists — apply the NicInterfaceNameTemplate **first**, then
+> this MC. After any NCP recreation (which deletes the template), re-apply
+> the template and the corrected rule regenerates on the next boot.
 
 ## Configuring Nic Firmware
 
@@ -1330,35 +1375,20 @@ If everything looks good we can move onto the next section.
 
 
 OVS-DOCA requires `doca-init=true` in OVSDB so ovs-vswitchd initializes its
-DOCA/DPDK datapath. The node OS image already carries the DOCA userspace
-(Phase 0); enable the datapath with the drop-in MC and the RDMA device
-renames with the rename MC:
-
-~~~bash
-$ oc apply -f config/mc-ovs-doca-init.yaml
-machineconfig.machineconfiguration.openshift.io/99-worker-spectrum-x-ovs-doca-init created
-
-$ oc apply -f config/mc-rdma-rename.yaml
-machineconfig.machineconfiguration.openshift.io/99-worker-spectrum-x-rdma-rename created
-~~~
+DOCA/DPDK datapath. On the b300 neither MachineConfig is applied here:
+`doca-init` is embedded in the Phase 0 pivot MC (see the banner above), and
+the RDMA renames are applied in the
+[NIC Interface Name Template](#nic-interface-name-template) section.
 
 Verify on a worker:
 
 ~~~bash
-$ oc debug node/compute-tray-3 -- chroot /host ovs-vsctl get Open_vSwitch . other_config
+$ oc debug node/<worker> -- chroot /host ovs-vsctl get Open_vSwitch . other_config
 {..., doca-init="true", ...}
 
-$ oc debug node/compute-tray-3 -- chroot /host ls /sys/class/infiniband/
-roce_r0 roce_r1 roce_r2 roce_r3 ...        # rail PFs renamed at boot
+$ oc debug node/<worker> -- chroot /host ls /sys/class/infiniband/ | grep roce
+roce_r0 roce_r1 roce_r2 roce_r3 roce_r4 roce_r5 roce_r6 roce_r7
 ~~~
-
-> **About `mc-rdma-rename`**: the nic-configuration-operator's own rename
-> rule calls `/usr/bin/rdma`, which does not exist on RHCOS (iproute2 is
-> `/usr/sbin/rdma`) — so its rule silently never fires. This MC ships a boot
-> script that rewrites the operator's own mapping into a corrected udev rule
-> (`add|change`, correct binary path) and converges devices that already
-> exist. It also covers the missing `[Install]` section in the operator's
-> unit (create the wants-symlink manually once if needed).
 
 > **Hugepages are a prerequisite**: OVS-DOCA EAL init needs the per-NUMA 2M
 > pages (see [Phase 0](#build-the-doca-ovs-layered-rhcos-image-phase-0)).
@@ -1996,7 +2026,7 @@ usually mean a host problem, not the fabric. Check, in order:
 | Node stuck `SchedulingDisabled`; NCO logs `FirmwareError "MAX_ACC_OUT_READ ... skipping it"` | `MAX_ACC_OUT_READ` is an operator builtin unsupported by FW 40.50.1002 — the NodeMaintenance uncordon step doesn't fire → `oc adm uncordon <node>`. Harmless, recurs. It can also wedge the sriov drain state machine (pool `InProgress` forever) → recycle the node's config-daemon pod ([rail pool gotchas](#apply-the-spectrumxrailpoolconfig-rails)) |
 | Rail resources missing right after a reboot | rail2 (the 0010 NIC) initializes ~10 min after boot, and the GPU driver rebuilds ~5-15 min — wait, then re-verify |
 | `GetNetDevNodeGUID(): expected just one RDMA device` spam in config-daemon logs | benign — PF2 of each CX-8 has no netdev/RDMA device; both healthy nodes log it every cycle |
-| RDMA device names lost after a reboot | `mc-rdma-rename` MC not applied → [Configuring OVS Offload](#configuring-ovs-offload) |
+| RDMA device names lost after a reboot | `mc-rdma-rename` MC not applied → [NIC Interface Name Template](#nic-interface-name-template) |
 | xplane crash-loops on SCC after an NNO upgrade/re-apply | the DS `serviceAccountName` got reverted → re-apply `config/xplane-scc.yaml` and the `oc patch` ([rail pool section](#apply-the-spectrumxrailpoolconfig-rails)) |
 | `Pool rail-N not found` when a pod attaches | CIDR pools not in `nvidia-network-operator` → [Configure Spectrum-X CNI](#configure-spectrum-x-cni) |
 
