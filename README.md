@@ -62,7 +62,7 @@ DOCA-OVS layer is **userspace-only** (see Phase 0).
 ## Pull secrets (quay.io, global cluster, NGC staging)
 
 This cluster needs exactly **two** pull secrets. A third (NGC staging) is
-**conditional** and NOT used on cp-7.
+**conditional** and not used on this cluster.
 
 > **Which side uses which credential:** the Phase 0 build/push uses a local
 > `podman login quay.io` on the **build host** (no cluster secret involved);
@@ -70,11 +70,11 @@ This cluster needs exactly **two** pull secrets. A third (NGC staging) is
 > must be public); the cluster secrets below serve the workload DaemonSet
 > (`sdambo-pull-secret`) and all system image pulls (`pull-secret`).
 
-### What cp-7 actually uses
+### What this cluster actually uses
 
 | Secret | Namespace | Authenticates | Used by |
 |---|---|---|---|
-| `sdambo-pull-secret` | `default` | `quay.io` | The workload DaemonSet — pulls the private image `quay.io/redhat_emp1/ecosys-nvidia/nvidia-tools:el9-arm64-0.3.1` (the only workload referencing it) |
+| `sdambo-pull-secret` | `default` | `quay.io` | The workload DaemonSet — pulls the private image `quay.io/redhat_emp1/ecosys-nvidia/nvidia-tools:el9-amd64-0.3.1` (the only workload referencing it) |
 | `pull-secret` | `openshift-config` | `cloud.openshift.com`, `quay.io`, `registry.redhat.io`, `registry.connect.redhat.com` | The global cluster pull secret — all system image pulls (RHCOS layers, operator registry content) |
 
 All NVIDIA operator images (`network-operator`, `spectrum-x-operator`,
@@ -123,12 +123,12 @@ oc set data secret/pull-secret -n openshift-config \
 > or incomplete content breaks cluster-wide image pulls. Always update with
 > `oc set data`.
 
-### NGC staging secret — CONDITIONAL (not used on cp-7)
+### NGC staging secret — CONDITIONAL (not used on this cluster)
 
 Only needed when pulling pre-release builds from the private
-`nvcr.io/nvstaging` registry. All cp-7 operator images come from the public
-`nvcr.io/nvidia` registries, so this is skipped. If you ever switch to
-staging builds:
+`nvcr.io/nvstaging` registry. All operator images on this cluster come from
+the public `nvcr.io/nvidia` registries, so this is skipped. If you ever
+switch to staging builds:
 
 ```bash
 oc create namespace nvidia-network-operator
@@ -143,19 +143,19 @@ oc create secret docker-registry ngc-staging-secret \
 > Replace `<YOUR_NGC_API_KEY>` with your NGC personal API key from
 > [https://org.ngc.nvidia.com/setup/api-key](https://org.ngc.nvidia.com/setup/api-key).
 
-Then reference it in the `ofedDriver` spec of `ncp-spectrumx.yaml`:
+Then reference it in the NicClusterPolicy (`config/nicclusterpolicy.yaml`)
+under `global.imagePullSecrets`:
 
 ```yaml
-ofedDriver:
-  repository: nvcr.io/nvstaging/mellanox
-  image: doca-driver
-  version: doca3.4.0-26.04-0.5.3.0-0
-  imagePullSecrets:
-  - ngc-staging-secret
+spec:
+  global:
+    imagePullSecrets:
+      - ngc-staging-secret
 ```
 
-> NOTE: on cp-7 the `ofedDriver` stanza is skipped entirely — MOFED is baked
-> into the custom OS image (`rhcos-gb300-el10nv`), see `image-build/`.
+> The as-built NicClusterPolicy deliberately omits `imagePullSecrets` —
+> referencing a secret that does not exist breaks the pulls even for public
+> images.
 ## Build the DOCA-OVS layered RHCOS image (Phase 0)
 
 Userspace-only DOCA-OVS layer for the b300 workers (DGX B300, OCP 4.22.22,
@@ -375,9 +375,9 @@ trays, but always verify):
 $ oc exec -n default <workload-pod> -- rdma_topo write-grub-acs -n
 ~~~
 
-The output generated on cp-7's own trays — byte-identical on both, and to
-the launchpad reference, which is why the staged MC needs no edits — is
-preserved in `config/acs-policy-generated.txt`.
+The generated output is preserved in `config/acs-policy-generated.txt`
+(byte-identical across nodes and to the launchpad reference, so the staged
+MC needs no edits).
 
 To verify from a **node** (the host image has no `rdma_topo`), use the
 bundled script — it checks the cmdline args, the ACS control registers
@@ -630,11 +630,11 @@ The SR-IOV knobs:
 
 > **GOTCHA — the `mofed.wait` label**: helm merges `configDaemonNodeSelector`
 > with the chart defaults, so the rendered `SriovOperatorConfig` also
-> requires `network.nvidia.com/operator.mofed.wait=false`. That label is
-> normally set by the NNO's MOFED driver — this stack has no MOFED (the
-> DOCA userspace is in the node image), so nothing ever sets it and the
-> config daemon would stay Pending forever. Both DGX workers already carry
-> it; if a node does not:
+> requires `network.nvidia.com/operator.mofed.wait=false`. The NNO's MOFED
+> driver (the `ofedDriver` stanza in the NicClusterPolicy below) manages
+> that label — but only once the NicClusterPolicy is applied; until then
+> nothing sets it and the config daemon would stay Pending. Both DGX workers
+> already carry it; if a node does not:
 >
 > ~~~bash
 > $ oc label node <name> network.nvidia.com/operator.mofed.wait=false
@@ -675,10 +675,11 @@ sriov-dra-driver-xxxxx                            0/1     Init:0/1  0          4
 One config daemon lands on **each DGX worker** (the labels from the gotcha
 above). The `sriov-dra-driver` pods (from `dynamicResourceAllocation: true`)
 sit in `Init` until DRA resource policies are defined — expected. The
-`nic-configuration-operator`, `nv-ipam` and `spectrum-x` pods appear later —
-they are deployed by the NicClusterPolicy below.
+MOFED driver DaemonSet, `nic-configuration-operator`, `nv-ipam` and
+`spectrum-x` pods appear later — they are deployed by the NicClusterPolicy
+below.
 
-With the NVIDIA Network operator up we need to create the NicClusterPolicy custom resource file. The NicClusterPolicy contains all the sub-components that the NVIDIA Network Operator can deploy. It is used to deploy the Spectrum-X Operator and the Nic Configuration Operator (this stack deliberately carries no MOFED — see the CRITICAL note below).  
+With the NVIDIA Network operator up we need to create the NicClusterPolicy custom resource file. The NicClusterPolicy contains all the sub-components that the NVIDIA Network Operator can deploy. It is used to deploy the MOFED driver (`ofedDriver`), the Spectrum-X Operator and the Nic Configuration Operator.  
 
 Before we can setup our NicClusterPolicy we need to create a persistent volume claim for the Nic firmware to reside which will be referenced in our NicClusterPolicy. The PVC uses an NFS share from `nvd-srv-39` — the same share that serves the firmware HTTP source on port 8000 (see [Configuring Nic Firmware](#configuring-nic-firmware)). The PV/PVC pair uses **no StorageClass** — the PVC binds directly to the PV via `volumeName`.
 
@@ -762,6 +763,11 @@ spec:
             - key: feature.node.kubernetes.io/pci-15b3.present
               operator: In
               values: ["true"]
+  ofedDriver:
+    image: doca-driver
+    repository: nvcr.io/nvidia/mellanox
+    version: doca3.5.0-26.07-0.7.7.0-1
+    forcePrecompiled: false
   nicConfigurationOperator:
     operator:
       image: nic-configuration-operator
@@ -791,18 +797,28 @@ spec:
       version: 3.5.0041
 ~~~
 
-> **CRITICAL — do NOT add `ofedDriver` or `secondaryNetwork` stanzas.**
-> This stack carries NO MOFED kernel modules — the DOCA userspace comes with
-> the node OS image (Phase 0) and Spectrum-X runs on the stock RHCOS kernel.
-> An `ofedDriver` stanza makes the NNO try to deploy a MOFED driver container
-> against the stock kernel, which fails and blocks ALL other components from
-> deploying. The embedded SR-IOV operator already provides the CNI plugins
-> (ovs-cni, rdma-cni, etc.).
+> **Why `ofedDriver` works the regular way here**: the `doca-driver`
+> container compiles MOFED kernel modules against the **stock** RHCOS kernel
+> via the stock driver-toolkit — the standard NNO flow on OpenShift. The
+> version (`doca3.5.0-26.07-0.7.7.0-1`) is DOCA 3.5.0, matching the DOCA
+> userspace baked into the Phase 0 image. (Baking MOFED into the OS image —
+> as the GB300 did — was a workaround for a custom kernel with no
+> driver-toolkit; it does not apply to this cluster.) **`forcePrecompiled`
+> must be `false`**: no precompiled tag exists for this stock kernel, and the
+> operator falls back to compiling from source with the DTK. Do NOT add a
+> `secondaryNetwork` stanza — the embedded SR-IOV operator already provides
+> the CNI plugins (ovs-cni, rdma-cni, etc.).
 
 > **Version alignment**: all `network-operator-v26.7.1` versions match the
-> NNO helm chart version (26.7.1, installed above). The `xplane` image
-> (3.5.0041) is the DOCA version from `nvcr.io/nvidia/doca` — it programs
-> the hardware flows on br-xplane and is managed by the spectrum-x operator.
+> NNO helm chart version (26.7.1, installed above). The `ofedDriver` version
+> (`doca3.5.0-26.07-0.7.7.0-1`) is the DOCA 3.5.0 driver container: the
+> operator appends `-<os><version>-<arch>` from the NFD `system-os_release`
+> labels — resolving to `-rhel9.8-amd64` here (tag verified on nvcr.io) —
+> and compiles against the stock kernel with the DTK
+> (`driver-toolkit:9.8.20261103-0`, verified in the ImageStream). The
+> `xplane` image (3.5.0041) is the DOCA version from `nvcr.io/nvidia/doca` —
+> it programs the hardware flows on br-xplane and is managed by the
+> spectrum-x operator.
 
 > **No `imagePullSecrets`**: needed only if pulling from `nvcr.io/nvstaging`
 > (pre-release). The public `nvcr.io/nvidia` registries don't require a
@@ -815,6 +831,7 @@ We can validate the NicClusterPolicy by looking at the running pods.
 $ oc get pods -n nvidia-network-operator
 NAME                                       READY   STATUS    RESTARTS   AGE
 network-operator-xxxxx                     1/1     Running   0          5m
+mofed-driver-daemonset-xxxxx               1/1     Running   0          5m
 nic-configuration-operator-xxxxx           1/1     Running   0          5m
 nv-ipam-controller-xxxxx                   1/1     Running   0          5m
 spectrum-x-flowcontroller-xxxxx            1/1     Running   0          5m
@@ -909,7 +926,7 @@ spec:
   maxUnavailable: 1
 ~~~
 
-> **Live values on cp-7**: `maxNodeMaintenanceTimeSeconds: 3600` (1 hour —
+> **Why these values**: `maxNodeMaintenanceTimeSeconds: 3600` (1 hour —
 > ample for NIC firmware re-applies that take several minutes per NIC).
 > `maxParallelOperations: 1` and `maxUnavailable: 1` ensure only one node
 > enters maintenance at a time.
@@ -944,9 +961,9 @@ we've observed:
 ## NIC Interface Name Template
 
 Create the NicInterfaceNameTemplate CR to rename the interfaces according to
-the Spectrum-X multi-plane naming convention. On cp-7 (GB300 NVL72 trays),
-each of the 4 ConnectX-8 SuperNICs carries **2 PFs per NIC** (`pfsPerNic: 2`)
-at the PCI addresses `0000:03`, `0002:03`, `0010:03`, `0012:03`.
+the Spectrum-X multi-plane naming convention. Each ConnectX-8 SuperNIC
+carries **2 PFs per NIC** (`pfsPerNic: 2`); the template's PCI addresses
+must match the target platform's NICs.
 
 The file is in `config/nic_interface_name_template/NicInterfaceNameTemplate.yaml`:
 
@@ -1227,8 +1244,7 @@ The ImageStream pin was done in **Phase 0, step 4**. Before applying the
 ClusterPolicy, verify the tag is in place and points at your digest — the
 operator resolves the driver DaemonSet's toolkit sidecar to
 `driver-toolkit:${DTK_TAG}`, the tag it derives from each pivoted node's
-OS version (cp-7's original was `10.2.20260922-0`, the 4.22.25 rebuild is
-`10.2.20261118-0`):
+OS version:
 
 ~~~bash
 $ oc get istag driver-toolkit:${DTK_TAG} -n openshift
@@ -1252,9 +1268,6 @@ nvidia-driver-daemonset-10.2.20260922-0-c9mzj   4/4     Running   0          9d
 nvidia-driver-daemonset-10.2.20260922-0-kwnrr   4/4     Running   0          9d
 ~~~
 
-> (cp-7's original output — the daemonset name embeds the DTK tag, so on the
-> 4.22.25 rebuild the pods are named `nvidia-driver-daemonset-10.2.20261118-0-*`.)
-
 > The `4/4` containers per driver pod: nvidia-driver-ctr + nvidia-fs-ctr +
 > nvidia-gdrcopy-ctr + openshift-driver-toolkit-ctr.
 
@@ -1274,7 +1287,7 @@ nvidia_uvm           2162688  0
 nvidia              16842752  73 nvidia_uvm,nvidia_fs,gdrdrv,nvidia_modeset
 ~~~
 
-> **GOTCHAS (learned on cp-7):**
+> **GOTCHAS:**
 > - nvidia-peermem is built and loaded by the scripts in
 >   [config/nvidia-peermem/](config/nvidia-peermem/) (the driver container never builds it
 >   here — no MOFED `peer_mem.h` on the host; mlx5 is the el10nv in-tree
@@ -1301,7 +1314,7 @@ If everything looks good we can move onto the next section.
 OVS-DOCA requires `doca-init=true` in OVSDB so ovs-vswitchd initializes its
 DOCA/DPDK datapath. The node OS image already carries the DOCA userspace
 (Phase 0); enable the datapath with the drop-in MC and the RDMA device
-renames with the rename MC (both verified on cp-7):
+renames with the rename MC:
 
 ~~~bash
 $ oc apply -f config/mc-ovs-doca-init.yaml
@@ -1437,7 +1450,7 @@ cidrpool.nv-ipam.nvidia.com/rail-2 created
 cidrpool.nv-ipam.nvidia.com/rail-3 created
 ~~~
 
-The pools (4 rails on cp-7 — 172.24.x.0/24 per rail, /31 per node):
+The pools (4 rails — 172.24.x.0/24 per rail, /31 per node):
 
 ~~~yaml
 # rail-0 (the others increment the 3rd octet by 64)
@@ -1734,10 +1747,7 @@ applied):
 
 Once all the configuration is in place — host side and switch side —
 validate before running any workload. The workload pods from the previous
-section are the vantage point. (An earlier version of this section
-referenced NVIDIA's `rcp-tool`; that tool is not part of this stack — it
-exists neither on the bastion nor inside the workload image — so every
-command below is the cp-7-validated equivalent.)
+section are the vantage point.
 
 ### 1. The rail pool converged on every node
 
@@ -1829,8 +1839,7 @@ reachable, move on to
 ## Performance Testing and Troubleshooting
 
 With the workload pods Running we can validate RDMA connectivity and run an
-NCCL all_reduce across the two trays. Everything in this section was
-validated on cp-7 (GB300 NVL72, 4 GPUs per node, 4 rails).
+NCCL all_reduce across the two worker nodes.
 
 > **Read this first — the current cross-node limitation:** the fabric does
 > not yet route rail traffic **between** trays. Stage 1 of the fabric fix
@@ -1922,7 +1931,7 @@ mpirun --allow-run-as-root -np 8 -N 4 \
   /root/nccl-tests/build/all_reduce_perf -b 8 -e 64M -f 2 -g 1
 ~~~
 
-> **Notes (validated on cp-7):**
+> **Notes:**
 > - sshd in the pods listens on **port 20024** — the `plm_rsh_agent`
 >   override is not optional.
 > - `LD_LIBRARY_PATH=/usr/lib64/nccl_spectrum-x_plugin` forces the
@@ -1958,13 +1967,13 @@ usually mean a host problem, not the fabric. Check, in order:
 5. `grep -i locked /proc/$(pidof ovs-vswitchd)/limits` → unlimited
    ([Increase memlock Limit for RDMA](#increase-memlock-limit-for-rdma)).
 
-### Troubleshooting (every entry below was hit and fixed on cp-7)
+### Troubleshooting
 
 | Symptom | Cause → fix |
 |---|---|
 | NCCL init fails `mlx5dv_reg_dmabuf_mr ... error 524` | nvidia-peermem not loaded, or ACS topology broken → `rdma_topo check`, reload peermem; escape hatch: `NCCL_IB_DATA_DIRECT=0` |
 | `ETHDEV: Cannot allocate ethdev shared data`, xplane `Failed to read topology from OVSDB`, pods stuck `ContainerCreating` after a boot | hugetlb `rsvd.max` reverted to 0 → the hugetlb-unlock watcher (embedded in the Phase 0 pivot MC) |
-| doca attach `Error attaching ... to DPDK / Invalid argument`, `OF port ... state is not up` persists while xplane is healthy | wedged NIC → PCI remove + rescan (proven on tray-3 rail1 & rail2): `oc debug node/<node> -- chroot /host bash -c "echo 1 > /sys/bus/pci/devices/<BDF>/remove; echo 1 > /sys/bus/pci/rescan"` — the nic-configuration-daemon re-applies and the udev renames fire on re-add |
+| doca attach `Error attaching ... to DPDK / Invalid argument`, `OF port ... state is not up` persists while xplane is healthy | wedged NIC → PCI remove + rescan: `oc debug node/<node> -- chroot /host bash -c "echo 1 > /sys/bus/pci/devices/<BDF>/remove; echo 1 > /sys/bus/pci/rescan"` — the nic-configuration-daemon re-applies and the udev renames fire on re-add |
 | Pod attach fails: `multiple rows in Interface table ... identical values (eth_rN_p0_0) for index on column name` | orphaned OVSDB VF-representor rows from failed attaches → on the node: `for n in eth_r0_p0_0 eth_r1_p0_0 eth_r2_p0_0 eth_r3_p0_0; do for b in br-rail-rail0 br-rail-rail1 br-rail-rail2 br-rail-rail3 br-xplane; do sudo ovs-vsctl --if-exists del-port $b $n; done; sudo ovs-vsctl --if-exists destroy Interface $n; done` |
 | Node stuck `SchedulingDisabled`; NCO logs `FirmwareError "MAX_ACC_OUT_READ ... skipping it"` | `MAX_ACC_OUT_READ` is an operator builtin unsupported by FW 40.50.1002 — the NodeMaintenance uncordon step doesn't fire → `oc adm uncordon <node>`. Harmless, recurs. It can also wedge the sriov drain state machine (pool `InProgress` forever) → recycle the node's config-daemon pod ([rail pool gotchas](#apply-the-spectrumxrailpoolconfig-rails)) |
 | Rail resources missing right after a reboot | rail2 (the 0010 NIC) initializes ~10 min after boot, and the GPU driver rebuilds ~5-15 min — wait, then re-verify |

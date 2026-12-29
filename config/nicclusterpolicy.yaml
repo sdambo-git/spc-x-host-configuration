@@ -2,13 +2,25 @@
 # install (single release with the embedded SR-IOV subchart — see
 # config/values.yaml).
 #
-# CRITICAL: do NOT add ofedDriver or secondaryNetwork stanzas.
-#   - This stack carries NO MOFED kernel modules — the DOCA userspace comes
-#     with the node OS image (Phase 0) and Spectrum-X runs on the stock
-#     RHCOS kernel. An ofedDriver stanza deploys a MOFED driver container
-#     against the stock kernel, which fails and blocks everything.
-#   - The embedded SR-IOV operator (NNO subchart) provides the CNI plugins
-#     (ovs-cni, rdma-cni).
+# The ofedDriver stanza is the REGULAR NNO flow on this cluster: the
+# doca-driver container compiles MOFED kernel modules against the STOCK
+# RHCOS kernel via the stock driver-toolkit (useDTK=true from the chart).
+# Version doca3.5.0-26.07-0.7.7.0-1 is DOCA 3.5.0 — matching the DOCA
+# userspace baked into the Phase 0 image. The operator appends
+# -<os><version>-<arch> from the NFD system-os_release labels; on these
+# workers that resolves to -rhel9.8-amd64 (tag verified on nvcr.io).
+# (The GB300 baked MOFED into its OS image only because its custom el10nv
+# kernel had no driver-toolkit — that constraint does not apply here.)
+#
+# forcePrecompiled MUST be false: no precompiled tag exists for the stock
+# kernel (doca3.5.0-26.07-0.7.7.0-1-5.14.0-687.65.1.el9_8.x86_64-rhel9.8-amd64),
+# so the driver container falls back to compiling from source with the DTK
+# (driver-toolkit:9.8.20261103-0, verified in the openshift ImageStream).
+# With true, the NicClusterPolicy apply FAILS with "precompiled tag was not
+# found".
+#
+# Do NOT add a secondaryNetwork stanza — the embedded SR-IOV operator (NNO
+# subchart) provides the CNI plugins (ovs-cni, rdma-cni).
 #
 # No imagePullSecrets: the nvcr.io/nvidia registries are public, and this
 # cluster has no ngc-secret — referencing a missing secret breaks the pulls.
@@ -28,6 +40,11 @@ spec:
             - key: feature.node.kubernetes.io/pci-15b3.present
               operator: In
               values: ["true"]
+  ofedDriver:
+    image: doca-driver
+    repository: nvcr.io/nvidia/mellanox
+    version: doca3.5.0-26.07-0.7.7.0-1
+    forcePrecompiled: false
   nicConfigurationOperator:
     operator:
       image: nic-configuration-operator
