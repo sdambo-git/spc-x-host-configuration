@@ -694,8 +694,6 @@ spec:
   accessModes:
     - ReadWriteMany
   persistentVolumeReclaimPolicy: Retain
-  mountOptions:
-    - nfsvers=4.1
   nfs:
     server: nvd-srv-39.nvidia.eng.rdu2.dc.redhat.com
     path: /home/nfs-share/nic-fw-storage    # plain export — absolute path (not an fsid=0 relative form)
