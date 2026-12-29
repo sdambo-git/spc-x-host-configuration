@@ -668,9 +668,11 @@ sriov-network-config-daemon-xxxxx                 1/1     Running   0          4
 sriov-network-config-daemon-xxxxx                 1/1     Running   0          4m
 ~~~
 
-One config daemon lands on **each DGX worker** (the labels from the gotcha
-above). The `sriov-device-plugin` DaemonSet stays empty (0 desired — it
-selects `sriovnetwork.openshift.io/device-plugin=Enabled`, which the
+One config daemon lands on **each DGX worker** — here they come up at
+install time because the workers already carry the wait labels (on a fresh
+cluster they stay Pending until the NicClusterPolicy applies — see the
+gotcha above). The `sriov-device-plugin` DaemonSet stays empty (0 desired —
+it selects `sriovnetwork.openshift.io/device-plugin=Enabled`, which the
 operator sets on a node once a policy actually configures VFs). The MOFED
 driver DaemonSet, `nic-configuration-operator`, `nv-ipam` and `spectrum-x`
 pods appear later — they are deployed by the NicClusterPolicy below.
