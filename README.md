@@ -608,7 +608,6 @@ sriov-network-operator:            # values for the embedded SR-IOV subchart
       network.nvidia.com/operator.nic-configuration.wait: "false"
     featureGates:
       manageSoftwareBridges: true
-      dynamicResourceAllocation: true
     disablePlugins:
       - mellanox
 ~~~
@@ -617,9 +616,6 @@ The SR-IOV knobs:
 
 - **`manageSoftwareBridges`** lets the SR-IOV Network Operator manage the OVS
   software bridges that the Spectrum-X Ethernet data path needs.
-- **`dynamicResourceAllocation`** is required only for Dynamic Resource
-  Allocation (DRA) workloads — omit it if you allocate VFs through the
-  device plugin.
 - **`disablePlugins: [mellanox]`** hands SuperNIC firmware, NV config and
   SR-IOV enablement to the NIC Configuration Operator. Leaving the SR-IOV
   operator's own Mellanox plugin enabled would configure the same state
@@ -668,16 +664,14 @@ network-operator-xxxxx                            1/1     Running   0          5
 network-operator-sriov-network-operator-xxxxx     1/1     Running   0          4m
 sriov-network-config-daemon-xxxxx                 1/1     Running   0          4m
 sriov-network-config-daemon-xxxxx                 1/1     Running   0          4m
-sriov-dra-driver-xxxxx                            0/1     Init:0/1  0          4m
-sriov-dra-driver-xxxxx                            0/1     Init:0/1  0          4m
 ~~~
 
 One config daemon lands on **each DGX worker** (the labels from the gotcha
-above). The `sriov-dra-driver` pods (from `dynamicResourceAllocation: true`)
-sit in `Init` until DRA resource policies are defined — expected. The
-MOFED driver DaemonSet, `nic-configuration-operator`, `nv-ipam` and
-`spectrum-x` pods appear later — they are deployed by the NicClusterPolicy
-below.
+above). The `sriov-device-plugin` DaemonSet stays empty (0 desired — it
+selects `sriovnetwork.openshift.io/device-plugin=Enabled`, which the
+operator sets on a node once a policy actually configures VFs). The MOFED
+driver DaemonSet, `nic-configuration-operator`, `nv-ipam` and `spectrum-x`
+pods appear later — they are deployed by the NicClusterPolicy below.
 
 With the NVIDIA Network operator up we need to create the NicClusterPolicy custom resource file. The NicClusterPolicy contains all the sub-components that the NVIDIA Network Operator can deploy. It is used to deploy the MOFED driver (`ofedDriver`), the Spectrum-X Operator and the Nic Configuration Operator.  
 

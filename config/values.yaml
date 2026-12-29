@@ -18,6 +18,5 @@ sriov-network-operator:
       network.nvidia.com/operator.nic-configuration.wait: "false"
     featureGates:
       manageSoftwareBridges: true
-      dynamicResourceAllocation: true
     disablePlugins:
       - mellanox
