@@ -543,13 +543,34 @@ below live there). The release embeds the SR-IOV Network Operator
 > CRDs and run competing config daemons, and the OLM one ships the plain
 > community ovs-cni that does not understand `interface_type: doca`. It is
 > idle here (no `SriovNetworkNodePolicy`/`SriovNetwork` CRs), so removal is
-> clean:
+> clean (verified on this cluster, 2026-12-29):
 >
 > ~~~bash
 > $ oc delete subscription sriov-network-operator -n openshift-sriov-network-operator
-> $ oc delete csv -n openshift-sriov-network-operator $(oc get csv -n openshift-sriov-network-operator -o name)
+> $ oc delete csv -n openshift-sriov-network-operator \
+>     $(oc get csv -n openshift-sriov-network-operator -o jsonpath='{.items[0].metadata.name}')
+> $ oc delete validatingwebhookconfiguration sriov-operator-webhook-config --ignore-not-found
+> $ oc delete mutatingwebhookconfiguration network-resources-injector-config \
+>     sriov-operator-webhook-config --ignore-not-found
 > $ oc delete namespace openshift-sriov-network-operator
 > ~~~
+>
+> Three cleanup gotchas hit during this removal on the b300:
+>
+> - **The namespace hung in `Terminating`**: the operator died before it
+>   could clear its own CR finalizer, leaving the `default`
+>   SriovOperatorConfig as the only content. Clear it by hand and the
+>   namespace finishes in seconds:
+>   `oc patch sriovoperatorconfig default -n openshift-sriov-network-operator --type=merge -p '{"metadata":{"finalizers":[]}}'`.
+>   Do NOT patch the namespace's own `spec.finalizers` — the cluster removes
+>   the `kubernetes` one there once the content is gone.
+> - **The webhook configurations survived the CSV deletion** with dead
+>   backends (hence the explicit deletes above) — left in place they can
+>   block pod creation cluster-wide.
+> - **The OLM CRDs stay behind as orphans** (no CRs left) — drop them before
+>   the install so the chart ships its own set (incl. the new
+>   `sriovnetwork.k8snetworkplumbingwg.io` group):
+>   `oc get crd | grep sriov | awk '{print $1}' | xargs oc delete crd`.
 
 Add the NGC helm repository:
 
@@ -642,14 +663,20 @@ NAME               NAMESPACE                STATUS   CHART
 network-operator   nvidia-network-operator  deployed network-operator-26.7.1
 
 $ oc get pods -n nvidia-network-operator
-NAME                                       READY   STATUS    RESTARTS   AGE
-network-operator-xxxxx                     1/1     Running   0          5m
-sriov-network-operator-xxxxx               1/1     Running   0          4m
-sriov-network-config-daemon-xxxxx          1/1     Running   0          4m
+NAME                                              READY   STATUS    RESTARTS   AGE
+network-operator-xxxxx                            1/1     Running   0          5m
+network-operator-sriov-network-operator-xxxxx     1/1     Running   0          4m
+sriov-network-config-daemon-xxxxx                 1/1     Running   0          4m
+sriov-network-config-daemon-xxxxx                 1/1     Running   0          4m
+sriov-dra-driver-xxxxx                            0/1     Init:0/1  0          4m
+sriov-dra-driver-xxxxx                            0/1     Init:0/1  0          4m
 ~~~
 
-(The `nic-configuration-operator`, `nv-ipam` and `spectrum-x` pods appear
-later — they are deployed by the NicClusterPolicy below.)
+One config daemon lands on **each DGX worker** (the labels from the gotcha
+above). The `sriov-dra-driver` pods (from `dynamicResourceAllocation: true`)
+sit in `Init` until DRA resource policies are defined — expected. The
+`nic-configuration-operator`, `nv-ipam` and `spectrum-x` pods appear later —
+they are deployed by the NicClusterPolicy below.
 
 With the NVIDIA Network operator up we need to create the NicClusterPolicy custom resource file. The NicClusterPolicy contains all the sub-components that the NVIDIA Network Operator can deploy. It is used to deploy the Spectrum-X Operator and the Nic Configuration Operator (this stack deliberately carries no MOFED — see the CRITICAL note below).  
 
