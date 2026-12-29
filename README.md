@@ -605,6 +605,8 @@ sriov-network-operator:            # values for the embedded SR-IOV subchart
   sriovOperatorConfig:
     deploy: true
     configDaemonNodeSelector:
+      node-role.kubernetes.io/worker: ""
+      feature.node.kubernetes.io/pci-15b3.sriov.capable: "true"
       network.nvidia.com/operator.nic-configuration.wait: "false"
     featureGates:
       manageSoftwareBridges: true
