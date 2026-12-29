@@ -968,8 +968,10 @@ we've observed:
 
 Create the NicInterfaceNameTemplate CR to rename the interfaces according to
 the Spectrum-X multi-plane naming convention. Each ConnectX-8 SuperNIC
-carries **2 PFs per NIC** (`pfsPerNic: 2`); the template's PCI addresses
-must match the target platform's NICs.
+carries **2 PFs per NIC** (`pfsPerNic: 2`). The b300 workers carry **8 CX-8
+cards each** — one card per rail, 2 planes per card = 16 rail interfaces per
+node — at the PCI domains `17, 39, 5f, 70, 97, b9, dc, ed`, verified
+identical on both `dgx-b300-1` and `dgx-b300-2`.
 
 The file is in `config/nic_interface_name_template/NicInterfaceNameTemplate.yaml`:
 
@@ -991,35 +993,43 @@ spec:
   rdmaDevicePrefix: "roce_r%rail_id%"
   netDevicePrefix: "eth_r%rail_id%_p%plane_id%"
   railPciAddresses:
-    - ["0000:03:00.0"]     # rail0 PF0 — the operator derives PF1 (03:00.1) itself
-    - ["0002:03:00.0"]     # rail1 PF0
-    - ["0010:03:00.0"]     # rail2 PF0
-    - ["0012:03:00.0"]     # rail3 PF0
+    - ["0000:17:00.0"]     # rail0 PF0 — the operator derives PF1 (17:00.1) itself
+    - ["0000:39:00.0"]     # rail1 PF0
+    - ["0000:5f:00.0"]     # rail2 PF0
+    - ["0000:70:00.0"]     # rail3 PF0
+    - ["0000:97:00.0"]     # rail4 PF0
+    - ["0000:b9:00.0"]     # rail5 PF0
+    - ["0000:dc:00.0"]     # rail6 PF0
+    - ["0000:ed:00.0"]     # rail7 PF0
 ~~~
 
 With `pfsPerNic: 2` and `netDevicePrefix: eth_r%rail_id%_p%plane_id%`, the
 interfaces on both workers are renamed to:
 
 ~~~text
-  0000:03:00.0 => eth_r0_p0    0000:03:00.1 => eth_r0_p1
-  0002:03:00.0 => eth_r1_p0    0002:03:00.1 => eth_r1_p1
-  0010:03:00.0 => eth_r2_p0    0010:03:00.1 => eth_r2_p1
-  0012:03:00.0 => eth_r3_p0    0012:03:00.1 => eth_r3_p1
+  0000:17:00.0 => eth_r0_p0    0000:17:00.1 => eth_r0_p1
+  0000:39:00.0 => eth_r1_p0    0000:39:00.1 => eth_r1_p1
+  0000:5f:00.0 => eth_r2_p0    0000:5f:00.1 => eth_r2_p1
+  0000:70:00.0 => eth_r3_p0    0000:70:00.1 => eth_r3_p1
+  0000:97:00.0 => eth_r4_p0    0000:97:00.1 => eth_r4_p1
+  0000:b9:00.0 => eth_r5_p0    0000:b9:00.1 => eth_r5_p1
+  0000:dc:00.0 => eth_r6_p0    0000:dc:00.1 => eth_r6_p1
+  0000:ed:00.0 => eth_r7_p0    0000:ed:00.1 => eth_r7_p1
 
-  RDMA (first PF only): roce_r0, roce_r1, roce_r2, roce_r3
+  RDMA (first PF only): roce_r0 … roce_r7
 ~~~
 
 > **`railPciAddresses` format** (per NVIDIA guidance): a list of lists — each
 > entry is one **rail**, in rail order, holding the **PF0 address only**. The
 > operator names both PFs (planes) of a listed card itself via `pfsPerNic: 2`.
-> One template covers all workers (identical tray topology on GB300 NVL72) —
-> Spectrum-X needs the same names on every worker because the rail pool
-> selects PFs by these names.
+> One template covers all workers (identical NIC layout — the BDFs verified
+> identical on both DGX workers) — Spectrum-X needs the same names on every
+> worker because the rail pool selects PFs by these names.
 
 > **ORDERING (learned the hard way):**
 > 1. NFD labels present (`config/node-feature-discovery.yaml` applied)
 > 2. NicClusterPolicy status=ready (`config/nicclusterpolicy.yaml`) — the
->    nic-configuration-daemon must be running on the trays or this CR does
+>    nic-configuration-daemon must be running on the workers or this CR does
 >    nothing.
 > 3. Only then apply this file.
 
@@ -1027,15 +1037,17 @@ interfaces on both workers are renamed to:
 > - **This CR is deleted if the NicClusterPolicy is deleted** (operator
 >    cleanup cascade) — re-apply it after any NCP recreation.
 > - **RDMA renames**: the daemon's udev rule (`10-nic-rdma-interface-naming.rules`)
->    calls `/usr/bin/rdma`, which does NOT exist on RHCOS/RHEL 10 (iproute2
->    is `/usr/sbin/rdma`) — the rule silently fails at every boot. The
+>    calls `/usr/bin/rdma`, which does NOT exist on RHCOS (iproute2 is
+>    `/usr/sbin/rdma` — verified on 9.8) — the rule silently fails at every
+>    boot. The
 >    netdev renames use udev `NAME=` and work fine. The durable fix is
 >    `config/mc-rdma-rename.yaml` (the boot-time script that rewrites the
 >    operator's own mapping into a corrected udev rule + converges existing
 >    devices), applied in the OVS Offload section.
-> - **Verify PCI addresses per tray** before applying — they are hardware
->    specific. Get them from `mst status -v` or `lspci | grep Mellanox` on
->    a worker node.
+> - **Verify the rail order against the switch cabling** before applying —
+>    the BDFs are hardware-specific (verified identical on both workers:
+>    `17, 39, 5f, 70, 97, b9, dc, ed`) and rails 0-7 below follow ascending
+>    BDF order. Get them from `lspci | grep CX8` on a worker node.
 
 ## Configuring Nic Firmware
 
