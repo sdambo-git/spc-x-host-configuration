@@ -1,46 +1,23 @@
-# NVIDIA Network Operator values — ONE consolidated helm release for the
-# b300 (replaces the GB300's separate sriov-network-operator release).
-#
-# In this release: the NNO + the embedded SR-IOV Network Operator subchart.
-# NOT in this release (both come from OpenShift OLM — see their sections):
-#   NFD         -> config/nfd-operator-olm.yaml (live on this cluster)
-#   Maintenance -> config/nmo-subscription.yaml (certified-operators)
-#
-# No image overrides needed: the subchart defaults to the matched
-# nvcr.io/nvidia/mellanox/...:network-operator-v26.7.1 image set, including
-# the DOCA-aware ovs-cni. The nvcr.io/nvidia registries are public.
+# NVIDIA Network Operator values for the b300 — one helm release with the
+# embedded SR-IOV operator. NFD and the Maintenance Operator come from
+# OpenShift OLM instead. Details and gotchas: Network Operator section in
+# the README.
 nfd:
   enabled: false
 sriovNetworkOperator:
   enabled: true
 maintenanceOperator:
   enabled: false
-# Values for the embedded sriov-network-operator subchart.
 sriov-network-operator:
   operator:
-    # Subchart defaults are clusterType=kubernetes + cniBinPath=/opt/cni/bin
-    # (vanilla k8s) — both MUST be overridden on OpenShift.
     clusterType: openshift
     cniBinPath: /var/lib/cni/bin
   sriovOperatorConfig:
     deploy: true
-    # NOTE: helm MERGES this map with the chart defaults — the rendered
-    # selector also requires network.nvidia.com/operator.mofed.wait=false
-    # (and beta.kubernetes.io/os=linux, on every node). This stack has no
-    # MOFED and nothing ever sets the mofed.wait label, so it must be set
-    # by hand on the workers (see the README step) or the config daemon
-    # never schedules.
     configDaemonNodeSelector:
       network.nvidia.com/operator.nic-configuration.wait: "false"
     featureGates:
-      # Let the SR-IOV operator manage the OVS software bridges the
-      # Spectrum-X Ethernet data path needs.
       manageSoftwareBridges: true
-      # Required only for DRA workloads — omit if VFs come from the device
-      # plugin.
       dynamicResourceAllocation: true
-    # SuperNIC firmware, NV config and SR-IOV enablement belong to the NIC
-    # Configuration Operator; the SR-IOV operator's own mellanox plugin
-    # would configure the same state twice and flap.
     disablePlugins:
       - mellanox
