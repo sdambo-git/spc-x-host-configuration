@@ -628,11 +628,14 @@ The SR-IOV knobs:
 
 > **GOTCHA — the `mofed.wait` label**: helm merges `configDaemonNodeSelector`
 > with the chart defaults, so the rendered `SriovOperatorConfig` also
-> requires `network.nvidia.com/operator.mofed.wait=false`. The NNO's MOFED
-> driver (the `ofedDriver` stanza in the NicClusterPolicy below) manages
-> that label — but only once the NicClusterPolicy is applied; until then
-> nothing sets it and the config daemon would stay Pending. Both DGX workers
-> already carry it; if a node does not:
+> requires `network.nvidia.com/operator.mofed.wait=false` — a **nodeSelector
+> requirement, not something the values set on nodes**. The component that
+> normally sets the label is the NNO's MOFED driver (the `ofedDriver` stanza
+> in the NicClusterPolicy below) — `true` while MOFED deploys on a node,
+> `false` when ready — but that DaemonSet does not exist until the
+> NicClusterPolicy is applied. Until then nothing sets the label and the
+> config daemon stays Pending. Both DGX workers already carry it (that is
+> why the daemons came up at install time); if a node does not:
 >
 > ~~~bash
 > $ oc label node <name> network.nvidia.com/operator.mofed.wait=false
