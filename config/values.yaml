@@ -8,6 +8,8 @@ sriovNetworkOperator:
   enabled: true
 maintenanceOperator:
   enabled: false
+operator:
+  cniBinDirectory: /var/lib/cni/bin
 sriov-network-operator:
   operator:
     clusterType: openshift

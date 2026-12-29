@@ -598,6 +598,8 @@ sriovNetworkOperator:
   enabled: true                    # SR-IOV operator embedded in this release
 maintenanceOperator:
   enabled: false                   # OLM maintenance operator is used instead
+operator:
+  cniBinDirectory: /var/lib/cni/bin   # parent-chart default /opt/cni/bin (vanilla k8s)
 sriov-network-operator:            # values for the embedded SR-IOV subchart
   operator:
     clusterType: openshift         # subchart default is "kubernetes" (vanilla k8s)
@@ -636,10 +638,12 @@ The SR-IOV knobs:
 > workers.
 
 > **GOTCHA — OpenShift overrides**: the subchart defaults are
-> `clusterType: kubernetes` and `cniBinPath: /opt/cni/bin` (vanilla k8s).
-> On OpenShift the CNI binaries live in `/var/lib/cni/bin` — without the
-> `operator:` overrides in the values above, the config daemon copies the
-> CNI plugins to a directory the kubelet never reads.
+> `clusterType: kubernetes` and `cniBinPath: /opt/cni/bin`, and the parent
+> chart's `operator.cniBinDirectory` is `/opt/cni/bin` too (all vanilla
+> k8s). On OpenShift the CNI binaries live in `/var/lib/cni/bin` — and
+> `/opt/cni` is a symlink on RHCOS, so the `nv-ipam-node` hostPath fails
+> with `mkdir /opt/cni: file exists` until the parent-chart override is
+> set. Both overrides in the values above are required.
 
 > No image overrides are needed: the embedded subchart defaults to the
 > matched `nvcr.io/nvidia/mellanox/...:network-operator-v26.7.1` image set —
@@ -821,7 +825,7 @@ We can validate the NicClusterPolicy by looking at the running pods.
 $ oc get pods -n nvidia-network-operator
 NAME                                       READY   STATUS    RESTARTS   AGE
 network-operator-xxxxx                     1/1     Running   0          5m
-mofed-driver-daemonset-xxxxx               1/1     Running   0          5m
+mofed-rhel9.8-<hash>-ds-xxxxx              2/2     Running   0          5m
 nic-configuration-operator-xxxxx           1/1     Running   0          5m
 nv-ipam-controller-xxxxx                   1/1     Running   0          5m
 spectrum-x-flowcontroller-xxxxx            1/1     Running   0          5m
@@ -833,6 +837,15 @@ $ oc get nicclusterpolicy nic-cluster-policy
 NAME                 STATUS
 nic-cluster-policy   ready
 ~~~
+
+> **Two dependencies bite right here** (both hit on this cluster):
+> the `nic-configuration-operator` mounts the firmware PVC, so the NFS
+> export must allow **every node the pod can land on** — including the
+> masters, not just the workers (`mount.nfs: access denied by server`
+> otherwise); and the `nic-configuration-daemon` crash-loops with
+> `timed out waiting for cache to be synced for Kind NodeMaintenance`
+> until the **Maintenance Operator** (next section) provides that CRD —
+> expect it until the NMO is installed.
 
 ## Configuring NVIDIA Maintenance Operator
 
