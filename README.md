@@ -629,20 +629,17 @@ The SR-IOV knobs:
 > **GOTCHA — the `mofed.wait` label**: helm merges `configDaemonNodeSelector`
 > with the chart defaults, so the rendered `SriovOperatorConfig` also
 > requires `network.nvidia.com/operator.mofed.wait=false` — a **nodeSelector
-> requirement, not something the values set on nodes**. The component that
-> normally sets the label is the NNO's MOFED driver (the `ofedDriver` stanza
-> in the NicClusterPolicy below) — `true` while MOFED deploys on a node,
-> `false` when ready — but that DaemonSet does not exist until the
-> NicClusterPolicy is applied. Until then nothing sets the label and the
-> config daemon stays Pending. Both DGX workers already carry it (that is
-> why the daemons came up at install time); if a node does not:
->
-> ~~~bash
-> $ oc label node <name> network.nvidia.com/operator.mofed.wait=false
-> ~~~
->
-> The masters carry none of these labels, so the daemon only ever runs on
-> the two DGX workers.
+> requirement, not something the values set on nodes**. The label is owned by
+> the NNO's NicClusterPolicy controller: `true` on a node while its MOFED pod
+> deploys, `false` once the `mofed-container` is Ready (and `false` on every
+> Mellanox node when no `ofedDriver` is configured — nothing to wait for;
+> the `nic-configuration.wait` label is managed the same way, gated on the
+> NCO daemon pods). **No manual labeling**: until the NicClusterPolicy below
+> is applied, the config daemons simply stay Pending on a fresh cluster;
+> once it applies, the controller converges the labels and the daemons
+> schedule. (This cluster's workers already carried the label, so the
+> daemons came up at install time.) The masters get no label, so the daemon
+> only ever runs on the two DGX workers.
 
 > **GOTCHA — OpenShift overrides**: the subchart defaults are
 > `clusterType: kubernetes` and `cniBinPath: /opt/cni/bin` (vanilla k8s).
