@@ -1211,8 +1211,8 @@ not generate it; the live CR carries no ownerReferences) — which makes the
 nic-configuration-daemon stamp the ra2.3 Spectrum-X config onto the rail
 NICs: `spectrumXOptimized` (ra2.3, `hwplb`, 2 planes),
 `pciPerformanceOptimized` (`maxReadRequest: 4096`), `numVfs: 1` and
-`linkType: Ethernet` on all 8 rail PFs (`nicType: 1023` = ConnectX-8, both
-planes per rail):
+`linkType: Ethernet` on all 16 rail PFs (`nicType: 1023` = ConnectX-8,
+both planes of each of the 8 rails):
 
 ~~~bash
 $ oc apply -f config/nicconfigurationtemplate.yaml
@@ -1227,12 +1227,13 @@ nicconfigurationtemplate.configuration.net.nvidia.com/spectrum-x-configuration c
 - the `ra2.3` configmap exists ([Spectrum-X Ethernet Profile](#spectrum-x-ethernet-profile)) — the template's
   `spectrumXOptimized.version: "ra2.3"` references it by name.
 
-Verify — the template tracks one NicDevice per rail PF per worker:
+Verify — the template tracks one NicDevice per listed rail PF address
+(16 on this cluster):
 
 ~~~bash
 $ oc get nicconfigurationtemplate spectrum-x-configuration \
     -n nvidia-network-operator -o jsonpath='{.status.nicDevices[*]}' | tr ' ' '\n' | wc -l
-8
+16
 ~~~
 
 The per-device FW/UPDATE/MATCH view is the NicDevice command in
