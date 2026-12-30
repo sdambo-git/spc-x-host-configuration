@@ -1246,9 +1246,42 @@ $ oc get nicconfigurationtemplate spectrum-x-configuration \
 16
 ~~~
 
-The per-device FW/UPDATE/MATCH view is the NicDevice command in
-[Configuring Nic Firmware](#configuring-nic-firmware) — MATCH flips to
-True on each device as the daemon stamps the ra2.3 config onto it.
+### Checking the config application
+
+The per-device view (the NicDevice command in
+[Configuring Nic Firmware](#configuring-nic-firmware)) shows the progress:
+`UPDATE`/`CFG` is True while the daemon stamps a device, and `MATCH`
+(FirmwareConfigMatch) flips to True when the ra2.3 config is active.
+
+To watch the daemon do the work — find the node in its config window and
+follow its logs:
+
+~~~bash
+$ oc get nodemaintenance -n nvidia-network-operator   # the Ready row = the active node
+$ oc logs -f -n nvidia-network-operator <nic-configuration-daemon-pod> \
+    | grep -iE 'nv config|mlxconfig|maintenance'
+~~~
+
+What you'll see (verified on this cluster):
+
+- `mlxconfig -d /dev/fwctl/fwctlN query <PARAMETER>` — the per-parameter
+  validation sweep (`ESWITCH_HAIRPIN_*`, `MODULE_SPLIT_M0`,
+  `HOST_CHAINING_*`…)
+- `nv config not yet applied to next boot` — the parameters are **staged**;
+  mlxconfig NV changes only activate at boot
+- `nv config update required for some devices, scheduling maintenance` —
+  the cycle trigger
+- `MAX_ACC_OUT_READ ... skipping it` — benign: the parameter is
+  unsupported on this FW, the rest of the config still applies
+
+> **GOTCHA — the activation reboot**: if the cycle stalls with devices
+> showing `CFG=True`/`MATCH=False` for a long stretch, look for repeated
+> `nv config not yet applied to next boot` in the daemon log — the state
+> machine is waiting for the node reboot that the maintenance flow does
+> not always deliver. Reboot the node (it is already cordoned+drained):
+> `oc debug node/<node> -- chroot /host systemctl reboot`. The config
+> activates at boot, `MATCH` flips on the daemon's first discovery pass,
+> and the cycle completes and uncordons.
 
 ## Configuring NVIDIA GPU Operator
 
