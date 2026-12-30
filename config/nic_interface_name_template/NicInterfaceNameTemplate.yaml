@@ -20,8 +20,9 @@
 # - RDMA renames: the daemon's udev rule calls /usr/bin/rdma which does
 #   NOT exist on RHCOS (iproute2 is /usr/sbin/rdma — verified on 9.8) —
 #   the rule silently fails. Netdev renames work fine. The durable fix
-#   is config/mc-rdma-rename.yaml (the boot-time script), applied in the
-#   OVS Offload section.
+#   is config/mc-rdma-rename.yaml (a static udev rule shipped as a
+#   MachineConfig), applied right after this file — see the RDMA
+#   subsection in the README.
 #
 # railPciAddresses format (per NVIDIA guidance): a list of lists. Each
 # entry is ONE RAIL, in rail order, holding the PF0 address of the card
