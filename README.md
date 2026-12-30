@@ -1058,11 +1058,11 @@ $ oc debug node/<worker> -- chroot /host ls /sys/class/infiniband/
 mlx5_0  mlx5_1  mlx5_10  ...  mlx5_9     # default names — RDMA renames didn't fire
 ~~~
 
-The fix is `config/mc-rdma-rename.yaml`: a worker MachineConfig whose
-boot-time unit rewrites the operator's own mapping into a corrected rule
-(`/usr/sbin/rdma`, `ACTION=="add|change"` — needed under hwplb, where the
-per-PF `mlx5_N` devices are later replaced by one bonded `mlx5_bond_N` per
-card) and converges devices that already exist:
+The fix is `config/mc-rdma-rename.yaml`: a worker MachineConfig that ships
+the corrected udev rule directly as a static file — one entry per rail
+(`/usr/sbin/rdma`, `ACTION=="add|change"`, which also covers the hwplb
+re-creations where the per-PF `mlx5_N` devices are later replaced by one
+bonded `mlx5_bond_N` per card):
 
 ~~~bash
 $ oc apply -f config/mc-rdma-rename.yaml
@@ -1089,10 +1089,12 @@ roce_r0  roce_r1  roce_r2  roce_r3  roce_r4  roce_r5  roce_r6  roce_r7
 The CX-7 and BlueField-3 are not part of the template — they keep their
 default `mlx5_N` names.
 
-> **ORDERING**: the unit runs at boot and is a no-op until the operator's
-> mapping rule exists — apply the NicInterfaceNameTemplate **first**, then
-> this MC. After any NCP recreation (which deletes the template), re-apply
-> the template and the corrected rule regenerates on the next boot.
+> **The rule is static and independent of the operator**: apply order
+> relative to the NicInterfaceNameTemplate does not matter. If the template
+> mapping ever changes, update the rule entries in the MC in the same commit
+> and re-apply — the MCD's drift monitor owns the shipped file, and manual
+> rewrites count as drift. NCP recreation (which deletes the template) does
+> not affect it.
 
 ## Configuring Nic Firmware
 
