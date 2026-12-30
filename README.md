@@ -1330,9 +1330,9 @@ Key settings on this cluster:
 
 | Setting | Value | Why |
 |---|---|---|
-| `driver.version` | `620.70.10` | compiled on the trays via the custom DTK (Phase 0) |
-| `driver.kernelModuleType` | `open` | open kernel modules for the el10nv kernel |
-| `operator.use_ocp_driver_toolkit` | `true` | points at the custom DTK ImageStream tag |
+| `driver.version` | `620.70.10` | compiled on the workers via the stock DTK |
+| `driver.kernelModuleType` | `open` | open kernel modules |
+| `operator.use_ocp_driver_toolkit` | `true` | uses the stock `driver-toolkit` ImageStream — no custom pinning on the b300 |
 | `gds.version` | `2.29.4` | GPU Direct Storage (nvidia-fs) |
 | `gdrcopy.enabled` | `true` | GPUDirect RDMA copy support |
 | `mig.strategy` | `single` | no MIG partitioning on GB300 |
@@ -1340,27 +1340,13 @@ Key settings on this cluster:
 | `daemonsets.rollingUpdate.maxUnavailable` | `1` | one node at a time |
 
 > **The driver is NOT baked into the OS image** — the operator compiles it
-> on each tray inside the custom Driver Toolkit container (~5-15 min per
-> node after boot). See Phase 0 for the DTK image build.
+> on each worker inside the stock Driver Toolkit container (~5-15 min per
+> node after boot).
 
-### Point the operator at the DTK (ImageStream tag)
-> **b300: no custom DTK** — the stock kernel matches the payload's
-> standard `driver-toolkit` (tag `9.8.20261103-0`, verified in the
-> ImageStream), so skip the custom DTK build/pinning below; the operator
-> uses the stock one directly.
-
-
-The ImageStream pin was done in **Phase 0, step 4**. Before applying the
-ClusterPolicy, verify the tag is in place and points at your digest — the
-operator resolves the driver DaemonSet's toolkit sidecar to
-`driver-toolkit:${DTK_TAG}`, the tag it derives from each pivoted node's
-OS version:
-
-~~~bash
-$ oc get istag driver-toolkit:${DTK_TAG} -n openshift
-NAME                             IMAGE REFERENCE                                          UPDATED
-driver-toolkit:10.2.20261118-0   quay.io/sdambo/driver-toolkit-gb300@sha256:<your digest>   ...
-~~~
+The operator resolves the DTK itself from the stock
+`driver-toolkit` ImageStream (`9.8.20261103-0`, verified in the
+ImageStream) — no custom build or pinning on the b300 (the GB300's custom
+DTK flow does not apply to the stock kernel).
 
 ### Verify the ClusterPolicy is ready
 
