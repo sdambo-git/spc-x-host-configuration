@@ -1202,6 +1202,14 @@ $ oc get nicdevices -n nvidia-network-operator -o custom-columns='NAME:.metadata
 # flips to True when the device matches the source version
 ~~~
 
+> **GOTCHA — the FW field oscillates during the cycle**: a device's
+> `firmwareVersion` flips between the pending (burned) and running
+> (pre-reset) images as the daemon burns, resets, and re-discovers each
+> card — it can *look* like a downgrade. The physical state only moves
+> forward, and the NicDevice statuses lag the cards by a reconcile pass
+> (discovery reads the new version before the controller writes it back).
+> When in doubt, ask the card directly: `flint -d <bdf> q` on the node.
+
 ## Nic Configuration Template
 
 The [`ra2.3` profile configmap](#spectrum-x-ethernet-profile) is the
