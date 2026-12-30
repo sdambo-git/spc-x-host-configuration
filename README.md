@@ -1110,20 +1110,29 @@ Two CRs are needed — a **source** (where to get the firmware) and a
 
 ~~~bash
 $ oc apply -f config/nicfirmware.yaml
-nicfirmwaresource.configuration.net.nvidia.com/b300-connectx8-40-51-2014 created
-nicfirmwaretemplate.configuration.net.nvidia.com/b300-connectx8-fw created
+nicfirmwaresource.configuration.net.nvidia.com/b300-connectx8-40-50-1002 created
+nicfirmwaresource.configuration.net.nvidia.com/b300-connectx8-40-51-2014 unchanged
+nicfirmwaretemplate.configuration.net.nvidia.com/b300-connectx8-fw configured
 ~~~
+
+The source version is **40.50.1002** — the version the NCO's support
+matrix expects for the CX-8 + MOFED 26.07 (the
+`nic-configuration-operator-supported-nic-firmware` configmap maps
+`1023 2607.0.100 -> 40.50.1002`). With a version the matrix does not
+list, `FirmwareConfigMatch` never becomes True and the maintenance loop
+never ends (learned with 40.51.2014 — that source is kept in the file
+for the record; repoint `nicFirmwareSourceRef` to reuse it).
 
 ~~~yaml
 # NicFirmwareSource: where to get the firmware
 apiVersion: configuration.net.nvidia.com/v1alpha1
 kind: NicFirmwareSource
 metadata:
-  name: b300-connectx8-40-51-2014
+  name: b300-connectx8-40-50-1002
   namespace: nvidia-network-operator
 spec:
   binUrlSources:
-    - http://nvd-srv-39.nvidia.eng.rdu2.dc.redhat.com:8000/fw-ConnectX8-rel-40_51_2014-P6612_Ax-UEFI-14.43.19-FlexBoot-3.9.101.signed.bin.zip
+    - http://nvd-srv-39.nvidia.eng.rdu2.dc.redhat.com:8000/fw-ConnectX8-rel-40_50_1002-P6612_Ax-UEFI-14.43.10-FlexBoot-3.9.101.signed.bin.zip
 ---
 # NicFirmwareTemplate: WHICH devices to update (the missing link)
 apiVersion: configuration.net.nvidia.com/v1alpha1
@@ -1135,7 +1144,7 @@ spec:
   nicSelector:
     nicType: "1023"             # ConnectX-8 SuperNIC (P6612_Ax, B300-integrated)
   template:
-    nicFirmwareSourceRef: b300-connectx8-40-51-2014
+    nicFirmwareSourceRef: b300-connectx8-40-50-1002
     updatePolicy: Update
 ~~~
 
@@ -1148,7 +1157,7 @@ spec:
 
 1. **The firmware zip** in `/home/nfs-share/nic-fw-storage/` on
    `nvd-srv-39`:
-   `fw-ConnectX8-rel-40_51_2014-P6612_Ax-UEFI-14.43.19-FlexBoot-3.9.101.signed.bin.zip`
+   `fw-ConnectX8-rel-40_50_1002-P6612_Ax-UEFI-14.43.10-FlexBoot-3.9.101.signed.bin.zip`
    (the P6612 build for the B300-integrated CX8 — PSID `NVD0000000072`)
 2. **fw-http.service** running on `nvd-srv-39` — a systemd unit serving the
    NFS share on port 8000 with python's http.server (created and verified
@@ -1190,14 +1199,14 @@ spec:
 
 ~~~bash
 # NOTE: the CRD has no printer columns — a bare `oc get` shows only NAME/AGE.
-$ oc get nicfirmwaresource b300-connectx8-40-51-2014 -n nvidia-network-operator \
+$ oc get nicfirmwaresource b300-connectx8-40-50-1002 -n nvidia-network-operator \
     -o custom-columns='NAME:.metadata.name,STATE:.status.state,VERSIONS:.status.binaryVersions'
 NAME                        STATE    VERSIONS
-b300-connectx8-40-51-2014   Success  map[40.51.2014:[nvd0000000072]]
+b300-connectx8-40-50-1002   Success  map[40.50.1002:[nvd0000000072]]
 # Success = the zip was downloaded from the binUrlSources and extracted into the PVC
 
 $ oc get nicdevices -n nvidia-network-operator -o custom-columns='NAME:.metadata.name,FW:.status.firmwareVersion,UPDATE:.status.conditions[?(@.type=="FirmwareUpdateInProgress")].status,MATCH:.status.conditions[?(@.type=="FirmwareConfigMatch")].status'
-# FW moves to 40.51.2014 as the NCO flashes (one node at a time, via a
+# FW moves to 40.50.1002 as the NCO flashes (one node at a time, via a
 # Maintenance Operator cycle); UPDATE=True during a node's cycle, MATCH
 # flips to True when the device matches the source version
 ~~~
@@ -1229,7 +1238,7 @@ nicconfigurationtemplate.configuration.net.nvidia.com/spectrum-x-configuration c
 
 **Prerequisites:**
 
-- ConnectX-8 firmware at **40.51.2014** ([Configuring Nic Firmware](#configuring-nic-firmware))
+- ConnectX-8 firmware at **40.50.1002** ([Configuring Nic Firmware](#configuring-nic-firmware))
   — on older firmware the NCO logs *"nv config parameter does not work
   properly on this version of FW"* and `FirmwareConfigMatch` stays `False`.
 - the `ra2.3` configmap exists ([Spectrum-X Ethernet Profile](#spectrum-x-ethernet-profile)) — the template's

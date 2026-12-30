@@ -16,7 +16,7 @@
 # each, in the same rail order as the rename template (ascending BDF).
 #
 # Prerequisites:
-#   - ConnectX-8 firmware 40.51.2014 (config/nicfirmware.yaml) — on older
+#   - ConnectX-8 firmware 40.50.1002 (config/nicfirmware.yaml) — on older
 #     FW the NCO logs "nv config parameter does not work properly on this
 #     version of FW" and FirmwareConfigMatch stays False.
 #   - the "ra2.3" configmap must exist — spectrumXOptimized.version

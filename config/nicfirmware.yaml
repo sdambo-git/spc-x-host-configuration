@@ -1,15 +1,19 @@
 # NicFirmwareSource + NicFirmwareTemplate for the B300 cluster.
-# Firmware source for the ConnectX-8 SuperNICs (nicType 1023 — the P6612_Ax
-# integrated CX8 on the DGX B300, PSID NVD0000000072).
+# Active source: 40.50.1002 — the version the NCO's support matrix expects
+# for the CX-8 (nicType 1023) + MOFED 26.07 (the matrix entry
+# "1023 2607.0.100 40.50.1002" in the nic-configuration-operator-supported-
+# nic-firmware configmap). With 40.51.2014 the FirmwareConfigMatch condition
+# can never be True and the ra2.3 PFC parameter failed its DMS set->verify
+# ("values do not match: PFC") — see the 40.51.2014 source below (kept for
+# the record / future re-upgrade; repoint nicFirmwareSourceRef to reuse).
 # Served by fw-http.service on nvd-srv-39 (python http.server on port 8000)
 # from /home/nfs-share/nic-fw-storage — the same NFS share that backs the
 # nic-fw-storage-pvc the NCO mounts at /nic-firmware.
 #
-# PREREQUISITES (all verified on the b300, 2026-12-28):
-#   1. The firmware zip in /home/nfs-share/nic-fw-storage/ on nvd-srv-39
-#      (fw-ConnectX8-rel-40_51_2014-P6612_Ax-UEFI-14.43.19-FlexBoot-3.9.101.signed.bin.zip)
-#   2. fw-http.service running on nvd-srv-39 — python http.server serving
-#      the share on port 8000 (verified reachable from the workload pods)
+# PREREQUISITES (all verified on the b300):
+#   1. The firmware zips in /home/nfs-share/nic-fw-storage/ on nvd-srv-39
+#   2. fw-http.service running on nvd-srv-39 (verified reachable from the
+#      workload pods and the NCO)
 #   3. nic-fw-storage-pvc bound (config/nfs-pv-pvc.yaml)
 #   4. The share writable by uid 65532 (verified: setpriv write test OK)
 #
@@ -20,8 +24,17 @@
 # ever flashes.
 #
 # GOTCHA: the NCO uses the Maintenance Operator to flash — expect a
-# cordon/drain/maintenance cycle per node during the update (reboot
-# required to activate the new firmware).
+# cordon/drain/maintenance cycle per node during the update (a reset
+# is required to activate the new firmware).
+---
+apiVersion: configuration.net.nvidia.com/v1alpha1
+kind: NicFirmwareSource
+metadata:
+  name: b300-connectx8-40-50-1002
+  namespace: nvidia-network-operator
+spec:
+  binUrlSources:
+    - http://nvd-srv-39.nvidia.eng.rdu2.dc.redhat.com:8000/fw-ConnectX8-rel-40_50_1002-P6612_Ax-UEFI-14.43.10-FlexBoot-3.9.101.signed.bin.zip
 ---
 apiVersion: configuration.net.nvidia.com/v1alpha1
 kind: NicFirmwareSource
@@ -41,5 +54,5 @@ spec:
   nicSelector:
     nicType: "1023"             # ConnectX-8 SuperNIC (P6612_Ax, B300-integrated)
   template:
-    nicFirmwareSourceRef: b300-connectx8-40-51-2014
+    nicFirmwareSourceRef: b300-connectx8-40-50-1002
     updatePolicy: Update
