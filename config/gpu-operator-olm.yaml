@@ -1,12 +1,12 @@
 # NVIDIA GPU operator install via OLM (certified-operators catalog).
-# Verified against the live subscription on cp-7 (2026-12-22).
+# Adapted for the b300 (2026-12-30).
 #
 # - Channel v26.7 with the CSV pinned to v26.7.3 — matches
 #   config/gpu-cluster-policy-26.7.3.yaml and the DTK ImageStream tag
 #   pinned in the next step.
-# - The config stanza pins the OPERATOR pod to the SNO control plane (amd64,
-#   control-plane-7) with master tolerations — ADAPT the hostname for a
-#   different cluster.
+# - config.nodeSelector pins the OPERATOR pod to the workers
+#   (node-role.kubernetes.io/worker: "") — preferred placement; the
+#   workers are untainted so no tolerations are needed.
 # - installPlanApproval: Manual — approve the install plan after applying
 #   (see the README section).
 apiVersion: v1
@@ -38,12 +38,4 @@ spec:
   startingCSV: gpu-operator-certified.v26.7.3
   config:
     nodeSelector:
-      kubernetes.io/arch: amd64
-      kubernetes.io/hostname: control-plane-7
-    tolerations:
-      - effect: NoSchedule
-        key: node-role.kubernetes.io/master
-        operator: Exists
-      - effect: NoSchedule
-        key: node-role.kubernetes.io/control-plane
-        operator: Exists
+      node-role.kubernetes.io/worker: ""

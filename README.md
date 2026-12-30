@@ -1285,10 +1285,10 @@ What you'll see (verified on this cluster):
 
 ## Configuring NVIDIA GPU Operator
 
-The NVIDIA GPU Operator manages the whole GPU stack — it compiles the driver
-on the trays via the custom Driver Toolkit and runs the toolkit, DCGM,
-device-plugin and node-status daemons. Install it via OLM first, then create
-the GPU ClusterPolicy custom resource.
+The NVIDIA GPU Operator manages the whole GPU stack — it compiles the
+driver on the workers via the Driver Toolkit (stock on the b300's kernel)
+and runs the toolkit, DCGM, device-plugin and node-status daemons. Install
+it via OLM first, then create the GPU ClusterPolicy custom resource.
 
 ### Install via OLM (certified-operators catalog)
 
@@ -1310,15 +1310,16 @@ subscription.operators.coreos.com/gpu-operator-certified created
 > ~~~
 >
 > **Version alignment**: CSV `v26.7.3` matches
-> `config/gpu-cluster-policy-26.7.3.yaml` and the DTK ImageStream tag
-> pinned in the next step. The `config` stanza pins the operator pod to the
-> SNO control plane — adapt `kubernetes.io/hostname` for a different
-> cluster (see [Environment](#environment)).
+> `config/gpu-cluster-policy-26.7.3.yaml`. The `config` stanza pins the
+> operator pod to the workers (`node-role.kubernetes.io/worker: ""` — the
+> same placement preference as the NFD operator; the workers are untainted,
+> no tolerations needed). Verified live on the b300 (2026-12-30): CSV
+> Succeeded, operator Running on a worker.
 
 ### Create the ClusterPolicy
 
-The file is in `config/gpu-cluster-policy-26.7.3.yaml` — it
-matches the live cluster exactly:
+The file is in `config/gpu-cluster-policy-26.7.3.yaml` (GB300 as-built —
+not yet applied on the b300; adapt when walking):
 
 ~~~bash
 $ oc apply -f config/gpu-cluster-policy-26.7.3.yaml
@@ -1344,8 +1345,9 @@ Key settings on this cluster:
 
 ### Point the operator at the DTK (ImageStream tag)
 > **b300: no custom DTK** — the stock kernel matches the payload's
-> standard `driver-toolkit` (9.8.20261123-0), so skip the custom DTK
-> build/pinning; the operator uses the stock one directly.
+> standard `driver-toolkit` (tag `9.8.20261103-0`, verified in the
+> ImageStream), so skip the custom DTK build/pinning below; the operator
+> uses the stock one directly.
 
 
 The ImageStream pin was done in **Phase 0, step 4**. Before applying the

@@ -1,4 +1,6 @@
-# GPU ClusterPolicy — matches the live cp-7 cluster (verified 2026-12-22)
+# GPU ClusterPolicy — GB300 as-built (cp-7, verified 2026-12-22).
+# NOT yet applied on the b300 — adapt when walking the section
+# (driver version for the B300 GPUs, stock DTK, mig strategy).
 #
 # Key settings:
 #   driver.version: 620.70.10 (compiled on the trays via the custom DTK)
