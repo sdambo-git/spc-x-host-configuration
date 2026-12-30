@@ -1,25 +1,29 @@
 # NicConfigurationTemplate — the HOST-SIDE half of the Spectrum-X ra2.3
 # profile (the configmap in config/ra2.3-spectrumx-profile/ is the
-# switch-side half). Verified against the live CR on 2026-12-22.
+# switch-side half).
 #
-# MANUALLY APPLIED — the operator does NOT generate this CR (no
-# ownerReferences/labels on the live object): without it the
-# nic-configuration-daemon never stamps the ra2.3 config onto the NICs.
+# MANUALLY APPLIED — the operator does NOT generate this CR: without it
+# the nic-configuration-daemon never stamps the ra2.3 config onto the NICs.
 #
 # What it does: applies spectrumXOptimized (ra2.3, hwplb, 2 planes),
 # pciPerformanceOptimized (maxReadRequest 4096), numVfs 1 and linkType
-# Ethernet to all 8 rail PFs (nicType 1023 = ConnectX-8, both planes per
-# rail). status.nicDevices then tracks one NicDevice per PF per node.
+# Ethernet to all 16 rail PFs (nicType 1023 = ConnectX-8, both planes of
+# each of the 8 rails). status.nicDevices then tracks one NicDevice per
+# PF per node.
+#
+# PCI addresses verified identical on dgx-b300-1 and dgx-b300-2
+# (2026-12-29): domains 17, 39, 5f, 70, 97, b9, dc, ed — PF0 .0 + PF1 .1
+# each, in the same rail order as the rename template (ascending BDF).
 #
 # Prerequisites:
-#   - ConnectX-8 firmware 40.50.1002 (config/nicfirmware.yaml) — on older
+#   - ConnectX-8 firmware 40.51.2014 (config/nicfirmware.yaml) — on older
 #     FW the NCO logs "nv config parameter does not work properly on this
 #     version of FW" and FirmwareConfigMatch stays False.
 #   - the "ra2.3" configmap must exist — spectrumXOptimized.version
 #     references it by name.
 #
 # resetToDefault: false and template.force: false are API defaults
-# (present on the live CR, kept here for byte-identity on oc get -o yaml diffs).
+# (kept for byte-identity on oc get -o yaml diffs).
 apiVersion: configuration.net.nvidia.com/v1alpha1
 kind: NicConfigurationTemplate
 metadata:
@@ -31,14 +35,22 @@ spec:
   nicSelector:
     nicType: "1023"
     pciAddresses:
-      - "0000:03:00.0"
-      - "0000:03:00.1"
-      - "0002:03:00.0"
-      - "0002:03:00.1"
-      - "0010:03:00.0"
-      - "0010:03:00.1"
-      - "0012:03:00.0"
-      - "0012:03:00.1"
+      - "0000:17:00.0"
+      - "0000:17:00.1"
+      - "0000:39:00.0"
+      - "0000:39:00.1"
+      - "0000:5f:00.0"
+      - "0000:5f:00.1"
+      - "0000:70:00.0"
+      - "0000:70:00.1"
+      - "0000:97:00.0"
+      - "0000:97:00.1"
+      - "0000:b9:00.0"
+      - "0000:b9:00.1"
+      - "0000:dc:00.0"
+      - "0000:dc:00.1"
+      - "0000:ed:00.0"
+      - "0000:ed:00.1"
   resetToDefault: false
   template:
     numVfs: 1
