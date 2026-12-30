@@ -1221,29 +1221,23 @@ nicconfigurationtemplate.configuration.net.nvidia.com/spectrum-x-configuration c
 
 **Prerequisites:**
 
-- ConnectX-8 firmware at **40.50.1002** ([Configuring Nic Firmware](#configuring-nic-firmware))
+- ConnectX-8 firmware at **40.51.2014** ([Configuring Nic Firmware](#configuring-nic-firmware))
   — on older firmware the NCO logs *"nv config parameter does not work
   properly on this version of FW"* and `FirmwareConfigMatch` stays `False`.
 - the `ra2.3` configmap exists ([Spectrum-X Ethernet Profile](#spectrum-x-ethernet-profile)) — the template's
   `spectrumXOptimized.version: "ra2.3"` references it by name.
 
-Verify — the template tracks one NicDevice per rail PF per tray, and every
-device reports the firmware config match:
+Verify — the template tracks one NicDevice per rail PF per worker:
 
 ~~~bash
 $ oc get nicconfigurationtemplate spectrum-x-configuration \
     -n nvidia-network-operator -o jsonpath='{.status.nicDevices[*]}' | tr ' ' '\n' | wc -l
 8
-
-$ oc get nicdevices -n nvidia-network-operator -o custom-columns='NAME:.metadata.name,FW:.status.firmwareVersion,MATCH:.status.conditions[?(@.type=="FirmwareConfigMatch")].status'
-NAME                              FW           MATCH
-compute-tray-12-1023-0000-03-00   40.50.1002   True
-compute-tray-12-1023-0002-03-00   40.50.1002   True
-compute-tray-12-1023-0010-03-00   40.50.1002   True
-compute-tray-12-1023-0012-03-00   40.50.1002   True
-compute-tray-3-1023-0000-03-00    40.50.1002   True
-...
 ~~~
+
+The per-device FW/UPDATE/MATCH view is the NicDevice command in
+[Configuring Nic Firmware](#configuring-nic-firmware) — MATCH flips to
+True on each device as the daemon stamps the ra2.3 config onto it.
 
 ## Configuring NVIDIA GPU Operator
 
