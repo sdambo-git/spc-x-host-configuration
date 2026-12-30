@@ -1,19 +1,25 @@
 # Give Spectrum-X RDMA devices their rail names (roce_rN) on RHCOS.
 #
-# NVIDIA's nic-configuration-operator writes a udev rule to do this, but hardcodes
-# RUN+="/usr/bin/rdma ..." (pkg/udev/manager.go:426) while RHCOS has /usr/sbin/rdma and a read-only
-# /usr, so the rule never fires and NicDevice reports InterfaceNameApplied=False
-# (InterfaceNameMismatch) -> network.nvidia.com/operator.nic-configuration.wait stays true ->
-# the SR-IOV daemonsets have no nodes and rails never come up.
+# The nic-configuration-operator writes a udev rule for this but hardcodes
+# /usr/bin/rdma (pkg/udev/manager.go) while RHCOS has /usr/sbin/rdma and a
+# read-only /usr — the rule never fires and NicDevice reports
+# InterfaceNameApplied=False (InterfaceNameMismatch) ->
+# network.nvidia.com/operator.nic-configuration.wait stays true -> the
+# SR-IOV daemonsets have no nodes and rails never come up.
 #
-# There is no operator setting for the path (verified in source and in the CRDs), so this unit
-# regenerates the operator's own mapping as a corrected udev rule (/usr/sbin/rdma,
-# ACTION=="add|change") and reloads udev. That matters under hwplb because the RDMA devices are
-# replaced after kubelet: the SR-IOV operator applies switchdev+esw_multiport and the per-PF mlx5_N
-# devices become one bonded mlx5_bond_N per card. The rule handles those re-creations; the unit
-# also converges devices that already exist.
+# This MC ships the corrected rule directly as a static file. Delivery
+# attempts via a boot-time unit all failed on the MCO/Ignition update path:
+#   - units[].enabled with a storage.files-dropped unit: Ignition never
+#     creates the wants-symlink (unit stays 'disabled')
+#   - storage.links: rejected outright by the MCO renderer
+#     ('ignition links section contains changes' -> RenderDegraded)
+#   - units[].contents: rendered fine but the MCD update path never wrote
+#     the file and wedged validating against it (dgx-b300-2, 2026-12-29)
+# storage.files is the only mechanism that applies reliably; the rule is
+# idempotent and fires at every device (re-)creation, including the hwplb
+# switchdev/bond re-creations.
 #
-# Delete this MachineConfig once the operator resolves the binary path portably.
+# Delete this MachineConfig once the operator resolves the binary path.
 apiVersion: machineconfiguration.openshift.io/v1
 kind: MachineConfig
 metadata:
@@ -26,26 +32,8 @@ spec:
       version: 3.5.0
     storage:
       files:
-        - path: /usr/local/bin/spectrum-x-rdma-rename
-          mode: 0755
+        - path: /etc/udev/rules.d/99-spectrum-x-rdma-rename.rules
+          mode: 0644
           overwrite: true
           contents:
-            source: data:text/plain;charset=utf-8;base64,IyEvYmluL3NoCiMgR2l2ZSBTcGVjdHJ1bS1YIFJETUEgZGV2aWNlcyB0aGVpciByYWlsIG5hbWVzIChyb2NlX3JOKSBvbiBSSENPUy4KIwojIG5pYy1jb25maWd1cmF0aW9uLW9wZXJhdG9yIGdlbmVyYXRlcyAvZXRjL3VkZXYvcnVsZXMuZC8xMC1uaWMtcmRtYS1pbnRlcmZhY2UtbmFtaW5nLnJ1bGVzIHdpdGg6CiMgICBBQ1RJT049PSJhZGQiLCBLRVJORUxTPT0iPHBjaT4iLCBTVUJTWVNURU09PSJpbmZpbmliYW5kIiwgUlVOKz0iL3Vzci9iaW4vcmRtYSBkZXYgc2V0ICVrIG5hbWUgPG5hbWU+IgojIFRoZSBwYXRoIGlzIGhhcmRjb2RlZCBpbiBwa2cvdWRldi9tYW5hZ2VyLmdvOmdlbmVyYXRlUmRtYURldmljZVJ1bGUgKG5vIGNvbmZpZyBmaWVsZCwgbm8gZW52IHZhciwKIyBzdGlsbCBwcmVzZW50IHVwc3RyZWFtKSwgYnV0IG9uIFJIQ09TIHRoZSBiaW5hcnkgaXMgL3Vzci9zYmluL3JkbWEgYW5kIC91c3IgaXMgcmVhZC1vbmx5LCBzbyB0aGUKIyBydWxlIGNhbiBuZXZlciBmaXJlIGFuZCB1ZGV2IHNpbGVudGx5IGlnbm9yZXMgdGhlIGZhaWx1cmUuIE5pY0RldmljZSB0aGVuIHJlcG9ydHMKIyBJbnRlcmZhY2VOYW1lQXBwbGllZD1GYWxzZSAoSW50ZXJmYWNlTmFtZU1pc21hdGNoKSwgd2hpY2gga2VlcHMKIyBuZXR3b3JrLm52aWRpYS5jb20vb3BlcmF0b3IubmljLWNvbmZpZ3VyYXRpb24ud2FpdD10cnVlIGFuZCBzdG9wcyBTUi1JT1YgY29uZmlndXJhdGlvbi4KIwojIFRoaXMgdW5pdCBkb2VzIG5vdCBpbXBsZW1lbnQgaXRzIG93biBuYW1pbmcgbG9naWM6IGl0IHJld3JpdGVzIHRoZSBvcGVyYXRvcidzIG1hcHBpbmcgaW50byBhCiMgY29ycmVjdGVkIHJ1bGUgKHNhbWUgQkRGL25hbWUgcGFpcnMsIC91c3Ivc2Jpbi9yZG1hLCBBQ1RJT049PSJhZGR8Y2hhbmdlIikgc28gdWRldiByZW5hbWVzIHRoZQojIGRldmljZSB3aGVuZXZlciB0aGUgZHJpdmVyIGNyZWF0ZXMgaXQgLSB3aGljaCB1bmRlciBod3BsYiBoYXBwZW5zICphZnRlcioga3ViZWxldCwgd2hlbiB0aGUgU1ItSU9WCiMgb3BlcmF0b3Igc3dpdGNoZXMgdGhlIGNhcmRzIHRvIHN3aXRjaGRldittdWx0aXBvcnQgYW5kIHRoZSBwZXItUEYgbWx4NV9OIGRldmljZXMgYXJlIHJlcGxhY2VkIGJ5CiMgb25lIGJvbmRlZCBtbHg1X2JvbmRfTiBwZXIgY2FyZC4Kc2V0IC1ldQoKU1JDPS9ldGMvdWRldi9ydWxlcy5kLzEwLW5pYy1yZG1hLWludGVyZmFjZS1uYW1pbmcucnVsZXMKRFNUPS9ldGMvdWRldi9ydWxlcy5kLzk5LXNwZWN0cnVtLXgtcmRtYS1yZW5hbWUucnVsZXMKRkFJTEVEPS9ydW4vc3BlY3RydW0teC1yZG1hLXJlbmFtZS5mYWlsZWQKCmxvZygpIHsgZWNobyAic3BlY3RydW0teC1yZG1hLXJlbmFtZTogJCoiOyB9CgppZiBbICEgLWYgIiRTUkMiIF07IHRoZW4KICAgIGxvZyAibm8gb3BlcmF0b3IgbmFtaW5nIHJ1bGUgcHJlc2VudDsgbm90aGluZyB0byBkbyIKICAgIGV4aXQgMApmaQoKaT0wCndoaWxlIFsgIiRpIiAtbHQgNjAgXTsgZG8KICAgIFsgLW4gIiQobHMgL3N5cy9jbGFzcy9pbmZpbmliYW5kIDI+L2Rldi9udWxsIHwgaGVhZCAtMSkiIF0gJiYgYnJlYWsKICAgIGk9JCgoaSArIDEpKTsgc2xlZXAgMgpkb25lCgojIFJld3JpdGUgdGhlIG9wZXJhdG9yJ3MgbWFwcGluZyB3aXRoIGEgdXNhYmxlIGJpbmFyeSBhbmQgYSB0cmlnZ2VyIHRoYXQgYWxzbyBjb3ZlcnMgcmUtY3JlYXRpb24uCjogPiAiJERTVCIKZWNobyAiIyBHZW5lcmF0ZWQgYnkgc3BlY3RydW0teC1yZG1hLXJlbmFtZSBmcm9tIDEwLW5pYy1yZG1hLWludGVyZmFjZS1uYW1pbmcucnVsZXMuIiA+PiAiJERTVCIKZWNobyAiIyBGaXhlcyB0aGUgaGFyZGNvZGVkIC91c3IvYmluL3JkbWEgcGF0aCwgd2hpY2ggZG9lcyBub3QgZXhpc3Qgb24gUkhDT1MuIiA+PiAiJERTVCIKc2VkIC1uICdzLy4qS0VSTkVMUz09IlwoW14iXSpcKSIuKm5hbWUgXChbQS1aYS16MC05X10qXCkiLiovXDEgXDIvcCcgIiRTUkMiIHwKd2hpbGUgcmVhZCAtciBiZGYgd2FudDsgZG8KICAgIHByaW50ZiAnQUNUSU9OPT0iYWRkfGNoYW5nZSIsIEtFUk5FTFM9PSIlcyIsIFNVQlNZU1RFTT09ImluZmluaWJhbmQiLCBSVU4rPSIvdXNyL3NiaW4vcmRtYSBkZXYgc2V0ICUlayBuYW1lICVzIlxuJyBcCiAgICAgICAgIiRiZGYiICIkd2FudCIgPj4gIiREU1QiCmRvbmUKCnVkZXZhZG0gY29udHJvbCAtLXJlbG9hZC1ydWxlcyB8fCBsb2cgInVkZXZhZG0gcmVsb2FkIGZhaWxlZCIKCiMgQ29udmVyZ2UgZGV2aWNlcyB0aGF0IGFscmVhZHkgZXhpc3QgKHRoZSBydWxlIG9ubHkgZmlyZXMgb24gZnV0dXJlIGV2ZW50cykuCjogPiAiJEZBSUxFRCIKc2VkIC1uICdzLy4qS0VSTkVMUz09IlwoW14iXSpcKSIuKm5hbWUgXChbQS1aYS16MC05X10qXCkiLiovXDEgXDIvcCcgIiRTUkMiIHwKd2hpbGUgcmVhZCAtciBiZGYgd2FudDsgZG8KICAgIGRldj0kKGxzICIvc3lzL2J1cy9wY2kvZGV2aWNlcy8kYmRmL2luZmluaWJhbmQiIDI+L2Rldi9udWxsIHwgaGVhZCAtMSB8fCB0cnVlKQogICAgaWYgWyAteiAiJHtkZXY6LX0iIF07IHRoZW4KICAgICAgICBsb2cgIm5vIHJkbWEgZGV2aWNlIGZvciAkYmRmIHlldCAoZXhwZWN0ZWQgJHdhbnQpIgogICAgICAgIGNvbnRpbnVlCiAgICBmaQogICAgWyAiJGRldiIgPSAiJHdhbnQiIF0gJiYgY29udGludWUKICAgIGlmIHJkbWEgZGV2IHNldCAiJGRldiIgbmFtZSAiJHdhbnQiIDI+L2Rldi9udWxsOyB0aGVuCiAgICAgICAgbG9nICJyZW5hbWVkICRkZXYgLT4gJHdhbnQgKCRiZGYpIgogICAgZWxzZQogICAgICAgIGxvZyAiZmFpbGVkIHRvIHJlbmFtZSAkZGV2IC0+ICR3YW50ICgkYmRmKSIKICAgICAgICBlY2hvICIkYmRmIiA+PiAiJEZBSUxFRCIKICAgIGZpCmRvbmUKCiMgTGV0IHVkZXYgcmUtZW1pdCBhZGQgZXZlbnRzIHNvIHRoZSBjb3JyZWN0ZWQgcnVsZSBhcHBsaWVzIHRvIGFueXRoaW5nIGFscmVhZHkgcHJlc2VudC4KdWRldmFkbSB0cmlnZ2VyIC0tYWN0aW9uPWFkZCAtLXN1YnN5c3RlbS1tYXRjaD1pbmZpbmliYW5kIHx8IGxvZyAidWRldmFkbSB0cmlnZ2VyIGZhaWxlZCIKc2xlZXAgMgoKaWYgWyAtcyAiJEZBSUxFRCIgXTsgdGhlbgogICAgbG9nICJ1bnJlc29sdmVkOiAkKHRyICdcbicgJyAnIDwgIiRGQUlMRUQiKSIKICAgIGV4aXQgMQpmaQpsb2cgInJvY2Vfck4gbmFtZXMgYXBwbGllZCBhbmQgdWRldiBydWxlIGluc3RhbGxlZCIK
-    systemd:
-      units:
-        - name: spectrum-x-rdma-rename.service
-          enabled: true
-          contents: |
-            [Unit]
-            Description=Give Spectrum-X RDMA devices their rail names (roce_rN)
-            After=systemd-udev.service
-
-            [Service]
-            Type=oneshot
-            RemainAfterExit=yes
-            ExecStart=/usr/local/bin/spectrum-x-rdma-rename
-            StandardOutput=journal
-            StandardError=journal
-
-            [Install]
-            WantedBy=multi-user.target
+            source: data:text/plain;charset=utf-8;base64,IyBTcGVjdHJ1bS1YIHJhaWwgUkRNQSBuYW1lcyAocm9jZV9yTikg4oCUIHN0YXRpYyBydWxlIHNoaXBwZWQgYnkKIyA5OS13b3JrZXItc3BlY3RydW0teC1yZG1hLXJlbmFtZS4gUmVwbGFjZXMgdGhlIG5pYy1jb25maWd1cmF0aW9uLW9wZXJhdG9yJ3MKIyBvd24gMTAtbmljLXJkbWEtaW50ZXJmYWNlLW5hbWluZy5ydWxlcywgd2hpY2ggY2FsbHMgL3Vzci9iaW4vcmRtYSAoZG9lcyBub3QKIyBleGlzdCBvbiBSSENPUzsgaXByb3V0ZTIgaXMgL3Vzci9zYmluL3JkbWEpIGFuZCBuZXZlciBmaXJlcy4KIyBSYWlscyAwLTcgPSBQQ0kgZG9tYWlucyAxNywgMzksIDVmLCA3MCwgOTcsIGI5LCBkYywgZWQgKHZlcmlmaWVkIGlkZW50aWNhbAojIG9uIGJvdGggZGd4LWIzMDAgd29ya2VycykuIElmIHRoZSBOaWNJbnRlcmZhY2VOYW1lVGVtcGxhdGUgbWFwcGluZyBldmVyCiMgY2hhbmdlcywgdXBkYXRlIHRoaXMgcnVsZSBpbiB0aGUgcmVwbyBhbmQgcmUtYXBwbHkg4oCUIHRoZSBNQ0QgZHJpZnQgbW9uaXRvcgojIHRyZWF0cyBtYW51YWwgcmV3cml0ZXMgYXMgZHJpZnQuCkFDVElPTj09ImFkZHxjaGFuZ2UiLCBLRVJORUxTPT0iMDAwMDoxNzowMC4wIiwgU1VCU1lTVEVNPT0iaW5maW5pYmFuZCIsIFJVTis9Ii91c3Ivc2Jpbi9yZG1hIGRldiBzZXQgJWsgbmFtZSByb2NlX3IwIgpBQ1RJT049PSJhZGR8Y2hhbmdlIiwgS0VSTkVMUz09IjAwMDA6Mzk6MDAuMCIsIFNVQlNZU1RFTT09ImluZmluaWJhbmQiLCBSVU4rPSIvdXNyL3NiaW4vcmRtYSBkZXYgc2V0ICVrIG5hbWUgcm9jZV9yMSIKQUNUSU9OPT0iYWRkfGNoYW5nZSIsIEtFUk5FTFM9PSIwMDAwOjVmOjAwLjAiLCBTVUJTWVNURU09PSJpbmZpbmliYW5kIiwgUlVOKz0iL3Vzci9zYmluL3JkbWEgZGV2IHNldCAlayBuYW1lIHJvY2VfcjIiCkFDVElPTj09ImFkZHxjaGFuZ2UiLCBLRVJORUxTPT0iMDAwMDo3MDowMC4wIiwgU1VCU1lTVEVNPT0iaW5maW5pYmFuZCIsIFJVTis9Ii91c3Ivc2Jpbi9yZG1hIGRldiBzZXQgJWsgbmFtZSByb2NlX3IzIgpBQ1RJT049PSJhZGR8Y2hhbmdlIiwgS0VSTkVMUz09IjAwMDA6OTc6MDAuMCIsIFNVQlNZU1RFTT09ImluZmluaWJhbmQiLCBSVU4rPSIvdXNyL3NiaW4vcmRtYSBkZXYgc2V0ICVrIG5hbWUgcm9jZV9yNCIKQUNUSU9OPT0iYWRkfGNoYW5nZSIsIEtFUk5FTFM9PSIwMDAwOmI5OjAwLjAiLCBTVUJTWVNURU09PSJpbmZpbmliYW5kIiwgUlVOKz0iL3Vzci9zYmluL3JkbWEgZGV2IHNldCAlayBuYW1lIHJvY2VfcjUiCkFDVElPTj09ImFkZHxjaGFuZ2UiLCBLRVJORUxTPT0iMDAwMDpkYzowMC4wIiwgU1VCU1lTVEVNPT0iaW5maW5pYmFuZCIsIFJVTis9Ii91c3Ivc2Jpbi9yZG1hIGRldiBzZXQgJWsgbmFtZSByb2NlX3I2IgpBQ1RJT049PSJhZGR8Y2hhbmdlIiwgS0VSTkVMUz09IjAwMDA6ZWQ6MDAuMCIsIFNVQlNZU1RFTT09ImluZmluaWJhbmQiLCBSVU4rPSIvdXNyL3NiaW4vcmRtYSBkZXYgc2V0ICVrIG5hbWUgcm9jZV9yNyIK
