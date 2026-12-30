@@ -1239,8 +1239,10 @@ Verify — the template tracks one NicDevice per listed rail PF address
 (16 on this cluster):
 
 ~~~bash
+# (newline-safe count: the plain jsonpath output has no trailing newline,
+#  so 'tr | wc -l' undercounts by one)
 $ oc get nicconfigurationtemplate spectrum-x-configuration \
-    -n nvidia-network-operator -o jsonpath='{.status.nicDevices[*]}' | tr ' ' '\n' | wc -l
+    -n nvidia-network-operator -o jsonpath='{range .status.nicDevices[*]}{.}{"\n"}{end}' | grep -c .
 16
 ~~~
 
