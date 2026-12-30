@@ -1189,12 +1189,17 @@ spec:
 ### Verify
 
 ~~~bash
-$ oc get nicfirmwaresource b300-connectx8-40-51-2014 -n nvidia-network-operator
-# status.state must be: Success (firmware extracted into the PVC)
+# NOTE: the CRD has no printer columns — a bare `oc get` shows only NAME/AGE.
+$ oc get nicfirmwaresource b300-connectx8-40-51-2014 -n nvidia-network-operator \
+    -o custom-columns='NAME:.metadata.name,STATE:.status.state,VERSIONS:.status.binaryVersions'
+NAME                        STATE    VERSIONS
+b300-connectx8-40-51-2014   Success  map[40.51.2014:[nvd0000000072]]
+# Success = the zip was downloaded from the binUrlSources and extracted into the PVC
 
-$ oc get nicdevices -n nvidia-network-operator -o custom-columns='NAME:.metadata.name,FW:.status.firmwareVersion,MATCH:.status.conditions[?(@.type=="FirmwareConfigMatch")].status'
-# FW moves to 40.51.2014 and MATCH to True as the NCO flashes
-# (one node at a time, via a Maintenance Operator cycle)
+$ oc get nicdevices -n nvidia-network-operator -o custom-columns='NAME:.metadata.name,FW:.status.firmwareVersion,UPDATE:.status.conditions[?(@.type=="FirmwareUpdateInProgress")].status,MATCH:.status.conditions[?(@.type=="FirmwareConfigMatch")].status'
+# FW moves to 40.51.2014 as the NCO flashes (one node at a time, via a
+# Maintenance Operator cycle); UPDATE=True during a node's cycle, MATCH
+# flips to True when the device matches the source version
 ~~~
 
 ## Nic Configuration Template
