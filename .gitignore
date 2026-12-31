@@ -5,3 +5,7 @@
 pull-secret*.json
 quay-token.txt
 *token*.txt
+
+# oc/kubectl discovery cache — lands in the CWD as .kube/cache when oc
+# runs with an unset $HOME (harness/script environments); regenerable
+/.kube/
