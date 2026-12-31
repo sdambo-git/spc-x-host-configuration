@@ -1444,17 +1444,10 @@ roce_r0 roce_r1 roce_r2 roce_r3 roce_r4 roce_r5 roce_r6 roce_r7
 > **Hugepages are a prerequisite**: OVS-DOCA EAL init needs the per-NUMA 2M
 > pages (see [Phase 0](#build-the-doca-ovs-layered-rhcos-image-phase-0)).
 
-Before we configure OVS Offload let's disable Mellanox plugin.
-
-> **Note**: this is already set at install time by the NNO values
-> (`disablePlugins: [mellanox]` in `config/values.yaml`, embedded SR-IOV
-> subchart) — this patch is a no-op if you installed the operator as
-> documented in the Network Operator section.
-
-~~~bash
-$ oc patch sriovoperatorconfigs.sriovnetwork.openshift.io -n nvidia-network-operator default --patch '{ "spec": { "disablePlugins": ["mellanox"] } }' --type='merge'
-sriovoperatorconfig.sriovnetwork.openshift.io/default patched
-~~~
+The `disablePlugins: [mellanox]` setting (which hands SuperNIC firmware,
+NV config and SR-IOV enablement to the NIC Configuration Operator) is
+already set at install time by the NNO values — `config/values.yaml`,
+embedded SR-IOV subchart. Nothing to patch here.
 
 ### The SriovNetworkPoolConfig — auto-generated, do NOT create by hand
 
