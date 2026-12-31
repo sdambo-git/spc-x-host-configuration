@@ -1622,10 +1622,26 @@ rolebinding.rbac.authorization.k8s.io/xplane-privileged-scc created
 $ oc apply -f config/SpectrumXRailPoolConfig.yaml
 spectrumxrailpoolconfig.spectrumx.nvidia.com/rails created
 
+# xplane-ds does NOT exist yet — wait for it first (see the note below),
+# otherwise the patch fails with NotFound:
+$ oc wait ds/xplane-ds -n nvidia-network-operator --for=create --timeout=90m
+daemonset.apps/xplane-ds condition created
+
 $ oc patch ds xplane-ds -n nvidia-network-operator --type merge \
     -p '{"spec":{"template":{"spec":{"serviceAccountName":"xplane"}}}}'
 daemonset.apps/xplane-ds patched
 ~~~
+
+> **Why the wait**: patching right after the apply fails with
+> `Error from server (NotFound): daemonsets.apps "xplane-ds" not found`.
+> The operator deploys the DS per node only after that node's
+> SriovNetworkNodeState reports every rail PF in `eSwitchMode: switchdev`:
+> the configureXPlane path first waits for switchdev, then creates the
+> br-xplane / br-rail-railN bridges, and only then renders
+> `manifests/state-xplane` (SA + RBAC + the DS). Until the sriov
+> config-daemon completes the drain → VF → switchdev cycle on the first
+> node, the DS does not exist (source:
+> spectrumxrailpoolconfig_host_flows_controller.go @ network-operator-v26.7.1).
 
 > **Why the patch**: the v26.7.1 spectrum-x-operator's DS template
 > (`manifests/state-xplane/030-xplane-ds.yaml` @ `network-operator-v26.7.1`)
