@@ -1409,12 +1409,11 @@ nvidia              16576512  129 nvidia_uvm,nvidia_fs,gdrdrv,nvidia_modeset
 > - `WITH_WORKLOAD: false` in the validator — we don't run the validator's
 >   CUDA test workload (it would fail without the NCCL env overrides).
 > - **nvidia-peermem**: not loaded by the driver container on this stack.
->   Unlike the GB300 (which had no MOFED at all), the b300 HAS MOFED
->   deployed by the NNO's `doca-driver` container — `peer_mem.h` exists
->   from both the NVIDIA driver source and MOFED headers. The peermem
->   module should be buildable by the driver container, but it is not
->   loaded at the time of writing. The `config/nvidia-peermem/` scripts
->   from the GB300 can be adapted if the automatic build doesn't trigger.
+>   MOFED is deployed by the NNO's `doca-driver` container — `peer_mem.h`
+>   exists from both the NVIDIA driver source and MOFED headers. The
+>   peermem module should be buildable by the driver container, but it is
+>   not loaded at the time of writing. The `config/nvidia-peermem/`
+>   scripts can be adapted if the automatic build doesn't trigger.
 
 If everything looks good we can move onto the next section.
 
