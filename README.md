@@ -1453,20 +1453,30 @@ If everything looks good we can move onto the next section.
 
 ## Configuring RDMA and Networking Namespace
 
-On this stack the RDMA mode (`rdmaMode: exclusive`) is also injected by the
-spectrum-x operator into the auto-generated `SriovNetworkPoolConfig` (see
-[The SriovNetworkPoolConfig — auto-generated, do NOT create by hand](#the-sriovnetworkpoolconfig--auto-generated-do-not-create-by-hand))
-— no separate SriovNetworkPoolConfig is needed. Verify it is
-present in the generated CR:
+Nothing to configure manually here — the RDMA mode (`rdmaMode: exclusive`)
+is injected by the spectrum-x operator into the auto-generated
+`SriovNetworkPoolConfig` when the rails are applied (see
+[The SriovNetworkPoolConfig — auto-generated, do NOT create by hand](#the-sriovnetworkpoolconfig--auto-generated-do-not-create-by-hand)).
+`rdmaMode: exclusive` means each RDMA device is exclusively allocated to one
+pod: the `rdma` CNI plugin in the NetworkAttachmentDefinitions moves the
+device into the pod's network namespace, and the device-plugin advertises
+each `nvidia.com/railN: 1`.
+
+The pre-rails check is that the CNI plugins the NADs reference are in the
+kubelet CNI bin dir on the workers — the embedded SR-IOV subchart places
+`sriov`, `ib-sriov` and `rdma` there at operator install time
+(`operator.cniBinDirectory: /var/lib/cni/bin` in `config/values.yaml`):
 
 ~~~bash
-$ oc get sriovnetworkpoolconfig rails -n nvidia-network-operator -o jsonpath='{.spec.rdmaMode}'
-exclusive
+$ oc debug node/<worker> -- chroot /host bash -c 'ls /var/lib/cni/bin/ | grep -E "^(rdma|sriov|ib-sriov)$"'
+ib-sriov
+rdma
+sriov
 ~~~
 
-This means each RDMA device is exclusively allocated to one pod: the rdma CNI
-plugin in the NetworkAttachmentDefinitions moves the device into the pod's
-network namespace, and the device-plugin advertises each `nvidia.com/railN: 1`.
+The `rdmaMode` value itself is verified inside the generated CR after the
+rails apply — the linked subsection shows it in the same
+`ovsHardwareOffloadConfig` output as `doca-init`/`hw-offload`.
 
 ## Configure Spectrum-X CNI
 
