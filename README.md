@@ -1627,6 +1627,15 @@ $ oc patch ds xplane-ds -n nvidia-network-operator --type merge \
 daemonset.apps/xplane-ds patched
 ~~~
 
+> **Why the patch**: the v26.7.1 spectrum-x-operator's DS template
+> (`manifests/state-xplane/030-xplane-ds.yaml` @ `network-operator-v26.7.1`)
+> sets **no `serviceAccountName`** — the DS would run with the default SA
+> and SCC-reject the privileged + hostNetwork pod. Newer operator versions
+> hardcode `serviceAccountName: xplane` in the template; the patch becomes
+> unnecessary once past 26.7.x. The operator creates its own `xplane` SA +
+> RBAC at apply time, but never the OpenShift privileged-SCC binding —
+> `config/xplane-scc.yaml` stays a prerequisite.
+
 The operator may **revert the DS spec** on later NNO/helm reconciles — after
 every upgrade or re-apply, verify and re-patch:
 
