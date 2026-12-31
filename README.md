@@ -1418,10 +1418,11 @@ nvidia              16576512  129 nvidia_uvm,nvidia_fs,gdrdrv,nvidia_modeset
 If everything looks good we can move onto the next section.
 
 ## Configuring OVS Offload
-> **b300: `mc-ovs-doca-init` is already handled** — the pivot MC embeds
+> **`mc-ovs-doca-init` is already handled** — the Phase 0 pivot MC embeds
 > `doca-init.service` (seeds ovsdb between `ovsdb-server` and
-> `ovs-vswitchd`, never restarts OVS). Do not apply the GB300
-> `config/mc-ovs-doca-init.yaml` on top of it.
+> `ovs-vswitchd`, never restarts OVS). Do not apply
+> `config/mc-ovs-doca-init.yaml` on top of it (it conflicts with the
+> pivot MC's embedded unit).
 
 
 OVS-DOCA requires `doca-init=true` in OVSDB so ovs-vswitchd initializes its
@@ -1492,7 +1493,7 @@ $ oc get sriovnetworkpoolconfig rails -n nvidia-network-operator -o yaml | grep 
 Verify that offload is set to true under other_config on each worker:
 
 ~~~bash
-$ oc debug node/compute-tray-3 -- chroot /host ovs-vsctl list open_vswitch | grep other_config
+$ oc debug node/<worker> -- chroot /host ovs-vsctl list open_vswitch | grep other_config
 other_config        : {..., doca-init="true", hw-offload="true", ...}
 ~~~
 
