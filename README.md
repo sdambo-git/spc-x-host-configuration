@@ -1666,25 +1666,33 @@ xplane
 ~~~bash
 $ oc get spectrumxrailpoolconfig rails -n nvidia-network-operator \
     -o jsonpath='{range .status.nodeStates[*]}{.name}{"  "}{.state}{"\n"}{end}'
-compute-tray-3    Succeeded
-compute-tray-12   Succeeded
+dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com  Succeeded
+dgx-b300-2.bmas-001.lab.rdu2.dc.redhat.com  Succeeded
 
 $ oc get sriovnetworknodepolicy -n nvidia-network-operator --no-headers | awk '{print $1}' | sort | tr '\n' ' '
-rail0 rail0-unused rail1 rail1-unused rail2 rail2-unused rail3 rail3-unused
+rail0 rail0-unused rail1 rail1-unused rail2 rail2-unused rail3 rail3-unused rail4 rail4-unused rail5 rail5-unused rail6 rail6-unused rail7 rail7-unused
 
-$ oc get node compute-tray-3 -o json | jq '.status.allocatable | with_entries(select(.key|test("rail$")))'
+$ oc get node dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com -o json | jq '.status.allocatable | with_entries(select(.key|test("rail$")))'
 {
   "nvidia.com/rail0": "1",
   "nvidia.com/rail1": "1",
   "nvidia.com/rail2": "1",
-  "nvidia.com/rail3": "1"
+  "nvidia.com/rail3": "1",
+  "nvidia.com/rail4": "1",
+  "nvidia.com/rail5": "1",
+  "nvidia.com/rail6": "1",
+  "nvidia.com/rail7": "1"
 }
 
-$ oc debug node/compute-tray-3 -- chroot /host ovs-vsctl list-br | grep -E "rail|xplane"
+$ oc debug node/dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com -- chroot /host ovs-vsctl list-br | grep -E "rail|xplane"
 br-rail-rail0
 br-rail-rail1
 br-rail-rail2
 br-rail-rail3
+br-rail-rail4
+br-rail-rail5
+br-rail-rail6
+br-rail-rail7
 br-xplane
 ~~~
 
@@ -1698,7 +1706,7 @@ bytes of Spectrum-X headroom) while the NAD/pod interfaces get the
 configured **9216** — that delta is expected, not a misconfiguration:
 
 ~~~bash
-$ oc debug node/compute-tray-3 -- chroot /host cat /sys/class/net/eth_r0_p0/mtu
+$ oc debug node/dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com -- chroot /host cat /sys/class/net/eth_r0_p0/mtu
 9266
 ~~~
 
@@ -1815,6 +1823,22 @@ $ oc get net-attach-def rail0 -n default -o jsonpath='{.spec.config}' | jq .
 > by hand.
 
 ### GOTCHAS
+
+- **The node-config phase is gated on the NCO's wait label**: the
+  sriov-network-config-daemon only schedules on nodes labeled
+  `network.nvidia.com/operator.nic-configuration.wait: "false"` (the
+  sriovOperatorConfig selector). The NCO daemon sets the label to `true`
+  when it opens its maintenance window and flips it back to `false` only
+  on release — after the node's nic-configuration completes. While a
+  node's ra2.3 config is failing (node2's PFC loop) the label stays
+  `true`, the config-daemon never schedules there, no
+  SriovNetworkNodeState is created, and the pool sits `InProgress`
+  indefinitely:
+
+  ~~~bash
+  $ oc get node <worker> --show-labels | tr ',' '\n' | grep nic-configuration.wait
+  network.nvidia.com/operator.nic-configuration.wait=true
+  ~~~
 
 - **pfNames must list BOTH planes per rail** — `eth_rN_p0` (used) and
   `eth_rN_p1` (unused). A bare `eth_rN` matches no interface and the
