@@ -1,91 +1,232 @@
-# ==============================================================================
-# Rail 0 CIDRPool (172.16.0.0/18) - GB300 2-Tier
-# ==============================================================================
+---
+# Rail 0 CIDRPool (172.16.0.0/18)
 apiVersion: nv-ipam.nvidia.com/v1alpha1
 kind: CIDRPool
 metadata:
   name: rail-0
   namespace: nvidia-network-operator
 spec:
-  cidr: 172.24.0.0/24
+  cidr: 172.16.0.0/18
   gatewayIndex: 1
   perNodeNetworkPrefix: 31
   routes:
-    - dst: 172.24.0.0/18     # Within-rail route (2-Tier)
-    - dst: 172.24.0.0/16     # Cross-rail route (GB300 2-Tier)
+    - dst: 172.16.0.0/18       # within rail
+    - dst: 172.16.0.0/15       # cross rail
   staticAllocations:
-    - nodeName: compute-tray-3
-      prefix: 172.24.0.0/31
-      gateway: 172.24.0.1
-    - nodeName: compute-tray-12
-      prefix: 172.24.0.2/31
-      gateway: 172.24.0.3
+    # SU-00
+    - nodeName: dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com
+      prefix: 172.16.0.0/31
+      gateway: 172.16.0.1
+#    - nodeName: dgx-b300-3.bmas-001.lab.rdu2.dc.redhat.com
+#      prefix: 172.16.0.2/31
+#      gateway: 172.16.0.3
+    # SU-01
+    - nodeName: dgx-b300-2.bmas-001.lab.rdu2.dc.redhat.com
+      prefix: 172.16.1.0/31
+      gateway: 172.16.1.1
+#    - nodeName: dgx-b300-4.bmas-001.lab.rdu2.dc.redhat.com
+#      prefix: 172.16.1.2/31
+#      gateway: 172.16.1.3
 ---
-# ==============================================================================
-# Rail 1 CIDRPool (172.16.64.0/18) - GB300 2-Tier
-# ==============================================================================
+# Rail 1 CIDRPool (172.16.64.0/18)
 apiVersion: nv-ipam.nvidia.com/v1alpha1
 kind: CIDRPool
 metadata:
   name: rail-1
   namespace: nvidia-network-operator
 spec:
-  cidr: 172.24.64.0/24
+  cidr: 172.16.64.0/18
   gatewayIndex: 1
   perNodeNetworkPrefix: 31
   routes:
-    - dst: 172.24.64.0/18
-    - dst: 172.24.0.0/16
+    - dst: 172.16.64.0/18      # within rail
+    - dst: 172.16.0.0/15       # cross rail
   staticAllocations:
-    - nodeName: compute-tray-3
-      prefix: 172.24.64.0/31
-      gateway: 172.24.64.1
-    - nodeName: compute-tray-12
-      prefix: 172.24.64.2/31
-      gateway: 172.24.64.3
+    # SU-00
+    - nodeName: dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com
+      prefix: 172.16.64.0/31
+      gateway: 172.16.64.1
+#    - nodeName: dgx-b300-3.bmas-001.lab.rdu2.dc.redhat.com
+#      prefix: 172.16.64.2/31
+#      gateway: 172.16.64.3
+    # SU-01
+    - nodeName: dgx-b300-2.bmas-001.lab.rdu2.dc.redhat.com
+      prefix: 172.16.65.0/31
+      gateway: 172.16.65.1
+#    - nodeName: dgx-b300-4.bmas-001.lab.rdu2.dc.redhat.com
+#      prefix: 172.16.65.2/31
+#      gateway: 172.16.65.3
 ---
-# ==============================================================================
-# Rail 2 CIDRPool (172.16.128.0/18) - GB300 2-Tier
-# ==============================================================================
+# Rail 2 CIDRPool (172.16.128.0/18)
 apiVersion: nv-ipam.nvidia.com/v1alpha1
 kind: CIDRPool
 metadata:
   name: rail-2
   namespace: nvidia-network-operator
 spec:
-  cidr: 172.24.128.0/24
+  cidr: 172.16.128.0/18
   gatewayIndex: 1
   perNodeNetworkPrefix: 31
   routes:
-    - dst: 172.24.128.0/18
-    - dst: 172.24.0.0/16
+    - dst: 172.16.128.0/18     # within rail
+    - dst: 172.16.0.0/15       # cross rail
   staticAllocations:
-    - nodeName: compute-tray-3 
-      prefix: 172.24.128.0/31
-      gateway: 172.24.128.1
-    - nodeName: compute-tray-12
-      prefix: 172.24.128.2/31
-      gateway: 172.24.128.3
+    # SU-00
+    - nodeName: dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com
+      prefix: 172.16.128.0/31
+      gateway: 172.16.128.1
+#    - nodeName: dgx-b300-3.bmas-001.lab.rdu2.dc.redhat.com
+#      prefix: 172.16.128.2/31
+#      gateway: 172.16.128.3
+    # SU-01
+    - nodeName: dgx-b300-2.bmas-001.lab.rdu2.dc.redhat.com
+      prefix: 172.16.129.0/31
+      gateway: 172.16.129.1
+#    - nodeName: dgx-b300-4.bmas-001.lab.rdu2.dc.redhat.com
+#      prefix: 172.16.129.2/31
+#      gateway: 172.16.129.3
 ---
-# ==============================================================================
-# Rail 3 CIDRPool (172.16.192.0/18) - GB300 2-Tier
-# ==============================================================================
+# Rail 3 CIDRPool (172.16.192.0/18)
 apiVersion: nv-ipam.nvidia.com/v1alpha1
 kind: CIDRPool
 metadata:
   name: rail-3
   namespace: nvidia-network-operator
 spec:
-  cidr: 172.24.192.0/24
+  cidr: 172.16.192.0/18
   gatewayIndex: 1
   perNodeNetworkPrefix: 31
   routes:
-    - dst: 172.24.192.0/18
-    - dst: 172.24.0.0/16
+    - dst: 172.16.192.0/18     # within rail
+    - dst: 172.16.0.0/15       # cross rail
   staticAllocations:
-    - nodeName: compute-tray-3
-      prefix: 172.24.192.0/31
-      gateway: 172.24.192.1
-    - nodeName: compute-tray-12
-      prefix: 172.24.192.2/31
-      gateway: 172.24.192.3
+    # SU-00
+    - nodeName: dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com
+      prefix: 172.16.192.0/31
+      gateway: 172.16.192.1
+#    - nodeName: dgx-b300-3.bmas-001.lab.rdu2.dc.redhat.com
+#      prefix: 172.16.192.2/31
+#      gateway: 172.16.192.3
+    # SU-01
+    - nodeName: dgx-b300-2.bmas-001.lab.rdu2.dc.redhat.com
+      prefix: 172.16.193.0/31
+      gateway: 172.16.193.1
+#    - nodeName: dgx-b300-4.bmas-001.lab.rdu2.dc.redhat.com
+#      prefix: 172.16.193.2/31
+#      gateway: 172.16.193.3
+---
+# Rail 4 CIDRPool (172.17.0.0/18)
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: CIDRPool
+metadata:
+  name: rail-4
+  namespace: nvidia-network-operator
+spec:
+  cidr: 172.17.0.0/18
+  gatewayIndex: 1
+  perNodeNetworkPrefix: 31
+  routes:
+    - dst: 172.17.0.0/18       # within rail
+    - dst: 172.16.0.0/15       # cross rail
+  staticAllocations:
+    # SU-00
+    - nodeName: dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com
+      prefix: 172.17.0.0/31
+      gateway: 172.17.0.1
+#    - nodeName: dgx-b300-3.bmas-001.lab.rdu2.dc.redhat.com
+#      prefix: 172.17.0.2/31
+#      gateway: 172.17.0.3
+    # SU-01
+    - nodeName: dgx-b300-2.bmas-001.lab.rdu2.dc.redhat.com
+      prefix: 172.17.1.0/31
+      gateway: 172.17.1.1
+#    - nodeName: dgx-b300-4.bmas-001.lab.rdu2.dc.redhat.com
+#      prefix: 172.17.1.2/31
+#      gateway: 172.17.1.3
+---
+# Rail 5 CIDRPool (172.17.64.0/18)
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: CIDRPool
+metadata:
+  name: rail-5
+  namespace: nvidia-network-operator
+spec:
+  cidr: 172.17.64.0/18
+  gatewayIndex: 1
+  perNodeNetworkPrefix: 31
+  routes:
+    - dst: 172.17.64.0/18      # within rail
+    - dst: 172.16.0.0/15       # cross rail
+  staticAllocations:
+    # SU-00
+    - nodeName: dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com
+      prefix: 172.17.64.0/31
+      gateway: 172.17.64.1
+#    - nodeName: dgx-b300-3.bmas-001.lab.rdu2.dc.redhat.com
+#      prefix: 172.17.64.2/31
+#      gateway: 172.17.64.3
+    # SU-01
+    - nodeName: dgx-b300-2.bmas-001.lab.rdu2.dc.redhat.com
+      prefix: 172.17.65.0/31
+      gateway: 172.17.65.1
+#    - nodeName: dgx-b300-4.bmas-001.lab.rdu2.dc.redhat.com
+#      prefix: 172.17.65.2/31
+#      gateway: 172.17.65.3
+---
+# Rail 6 CIDRPool (172.17.128.0/18)
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: CIDRPool
+metadata:
+  name: rail-6
+  namespace: nvidia-network-operator
+spec:
+  cidr: 172.17.128.0/18
+  gatewayIndex: 1
+  perNodeNetworkPrefix: 31
+  routes:
+    - dst: 172.17.128.0/18     # within rail
+    - dst: 172.16.0.0/15       # cross rail
+  staticAllocations:
+    # SU-00
+    - nodeName: dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com
+      prefix: 172.17.128.0/31
+      gateway: 172.17.128.1
+#    - nodeName: dgx-b300-3.bmas-001.lab.rdu2.dc.redhat.com
+#      prefix: 172.17.128.2/31
+#      gateway: 172.17.128.3
+    # SU-01
+    - nodeName: dgx-b300-2.bmas-001.lab.rdu2.dc.redhat.com
+      prefix: 172.17.129.0/31
+      gateway: 172.17.129.1
+#    - nodeName: dgx-b300-4.bmas-001.lab.rdu2.dc.redhat.com
+#      prefix: 172.17.129.2/31
+#      gateway: 172.17.129.3
+---
+# Rail 7 CIDRPool (172.17.192.0/18)
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: CIDRPool
+metadata:
+  name: rail-7
+  namespace: nvidia-network-operator
+spec:
+  cidr: 172.17.192.0/18
+  gatewayIndex: 1
+  perNodeNetworkPrefix: 31
+  routes:
+    - dst: 172.17.192.0/18     # within rail
+    - dst: 172.16.0.0/15       # cross rail
+  staticAllocations:
+    # SU-00
+    - nodeName: dgx-b300-1.bmas-001.lab.rdu2.dc.redhat.com
+      prefix: 172.17.192.0/31
+      gateway: 172.17.192.1
+#    - nodeName: dgx-b300-3.bmas-001.lab.rdu2.dc.redhat.com
+#      prefix: 172.17.192.2/31
+#      gateway: 172.17.192.3
+    # SU-01
+    - nodeName: dgx-b300-2.bmas-001.lab.rdu2.dc.redhat.com
+      prefix: 172.17.193.0/31
+      gateway: 172.17.193.1
+#    - nodeName: dgx-b300-4.bmas-001.lab.rdu2.dc.redhat.com
+#      prefix: 172.17.193.2/31
+#      gateway: 172.17.193.3
