@@ -1,10 +1,12 @@
 # SpectrumXRailPoolConfig — THE central Spectrum-X CR.
-# Verified against the live CR on 2026-12-22 (spec identical; both nodes
-# state=Succeeded).
+# GB300 as-built verified against the live CR on 2026-12-22 (spec identical;
+# both nodes state=Succeeded). Adapted for the b300's 8 rails on 2026-12-31:
+# rail4-7 added; their pfNames exist on both workers and their cidrPoolRef
+# pools are applied. NOT yet applied on the b300.
 #
 # From this one CR the spectrum-x operator generates:
-#   - SriovNetworkNodePolicy rail0-3 + railN-unused  (VF + switchdev config)
-#   - OVSNetwork rail0-3                            (-> NADs in default ns)
+#   - SriovNetworkNodePolicy rail0-7 + railN-unused  (VF + switchdev config)
+#   - OVSNetwork rail0-7                            (-> NADs in default ns)
 #   - SriovNetworkPoolConfig "rails"                (OVS offload + rdmaMode)
 #   - xplane-ds DaemonSet                           (br-xplane / br-rail-railN)
 # Nothing rail-related exists on the workers until this is applied.
@@ -57,4 +59,24 @@ spec:
       nicSelector:
         pfNames: ["eth_r3_p0", "eth_r3_p1"]
       cidrPoolRef: rail-3
+      mtu: 9216
+    - name: rail4
+      nicSelector:
+        pfNames: ["eth_r4_p0", "eth_r4_p1"]
+      cidrPoolRef: rail-4
+      mtu: 9216
+    - name: rail5
+      nicSelector:
+        pfNames: ["eth_r5_p0", "eth_r5_p1"]
+      cidrPoolRef: rail-5
+      mtu: 9216
+    - name: rail6
+      nicSelector:
+        pfNames: ["eth_r6_p0", "eth_r6_p1"]
+      cidrPoolRef: rail-6
+      mtu: 9216
+    - name: rail7
+      nicSelector:
+        pfNames: ["eth_r7_p0", "eth_r7_p1"]
+      cidrPoolRef: rail-7
       mtu: 9216
