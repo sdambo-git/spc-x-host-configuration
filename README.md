@@ -1378,34 +1378,43 @@ nvidia-driver-daemonset-9.8.20261103-0-mt4sk   4/4     Running   0          7m15
 
 ### Verify on a worker
 
-~~~bash
-$ oc debug node/compute-tray-3 -- chroot /host bash -c 'nvidia-smi -L'
-GPU 0: NVIDIA GB300 (UUID: GPU-...)
-GPU 1: NVIDIA GB300 (UUID: GPU-...)
-GPU 2: NVIDIA GB300 (UUID: GPU-...)
-GPU 3: NVIDIA GB300 (UUID: GPU-...)
+`nvidia-smi` runs inside the driver container (not on the host):
 
-$ oc debug node/compute-tray-3 -- chroot /host bash -c 'lsmod | grep nvidia'
-nvidia_fs             458752  0
-nvidia_modeset       1703936  0
-nvidia_uvm           2162688  0
-nvidia              16842752  73 nvidia_uvm,nvidia_fs,gdrdrv,nvidia_modeset
+~~~bash
+$ D=$(oc get pods -n nvidia-gpu-operator | grep driver | awk '{print $1}' | head -1)
+$ oc exec -n nvidia-gpu-operator $D -- nvidia-smi -L
+GPU 0: NVIDIA B300 SXM6 AC (UUID: GPU-dccd17ee-...)
+GPU 1: NVIDIA B300 SXM6 AC (UUID: GPU-ae354638-...)
+GPU 2: NVIDIA B300 SXM6 AC (UUID: GPU-f3741e7b-...)
+GPU 3: NVIDIA B300 SXM6 AC (UUID: GPU-4a149912-...)
+GPU 4: NVIDIA B300 SXM6 AC (UUID: GPU-b2a052cc-...)
+GPU 5: NVIDIA B300 SXM6 AC (UUID: GPU-ae9c2d2b-...)
+GPU 6: NVIDIA B300 SXM6 AC (UUID: GPU-87b24784-...)
+GPU 7: NVIDIA B300 SXM6 AC (UUID: GPU-9e9f3415-...)
+~~~
+
+The kernel modules on the host:
+
+~~~bash
+$ oc debug node/<worker> -- chroot /host bash -c 'lsmod | grep nvidia'
+nvidia_fs             319488  0
+nvidia_modeset       1581056  0
+nvidia_uvm           2482176  0
+nvidia              16576512  129 nvidia_uvm,nvidia_fs,gdrdrv,nvidia_modeset
 ~~~
 
 > **GOTCHAS:**
-> - nvidia-peermem is built and loaded by the scripts in
->   [config/nvidia-peermem/](config/nvidia-peermem/) (the driver container never builds it
->   here — no MOFED `peer_mem.h` on the host; mlx5 is the el10nv in-tree
->   backport). Driver DS restarts **unload it** — re-run
->   `config/nvidia-peermem/peermem-load.sh <node>` after any driver pod recreation;
->   the enabled `peermem-load.service` on each node handles reboots (waits
->   up to 15 min for the driver, then loads).
-> - Driver version changes require **rebuilding peermem** (the module links
->   against the driver source).
 > - After each node reboot the driver takes ~5-15 min to rebuild — pods
 >   requesting `nvidia.com/gpu` stay Pending until the driver is loaded.
 > - `WITH_WORKLOAD: false` in the validator — we don't run the validator's
 >   CUDA test workload (it would fail without the NCCL env overrides).
+> - **nvidia-peermem**: not loaded by the driver container on this stack.
+>   Unlike the GB300 (which had no MOFED at all), the b300 HAS MOFED
+>   deployed by the NNO's `doca-driver` container — `peer_mem.h` exists
+>   from both the NVIDIA driver source and MOFED headers. The peermem
+>   module should be buildable by the driver container, but it is not
+>   loaded at the time of writing. The `config/nvidia-peermem/` scripts
+>   from the GB300 can be adapted if the automatic build doesn't trigger.
 
 If everything looks good we can move onto the next section.
 
