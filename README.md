@@ -1369,8 +1369,8 @@ gpu-cluster-policy   ready
 
 ~~~bash
 $ oc get pods -n nvidia-gpu-operator | grep driver
-nvidia-driver-daemonset-10.2.20260922-0-c9mzj   4/4     Running   0          9d
-nvidia-driver-daemonset-10.2.20260922-0-kwnrr   4/4     Running   0          9d
+nvidia-driver-daemonset-9.8.20261103-0-hvh2l   4/4     Running   0          7m14s
+nvidia-driver-daemonset-9.8.20261103-0-mt4sk   4/4     Running   0          7m15s
 ~~~
 
 > The `4/4` containers per driver pod: nvidia-driver-ctr + nvidia-fs-ctr +
